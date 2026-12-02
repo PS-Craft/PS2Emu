@@ -5,6 +5,7 @@ import { Diagnostics } from "./diag.js";
 import { openReportSheet, attachAutoPrompt } from "./report.js";
 import { Library, makeCover } from "./library.js";
 import DiscImageDevice from "./DiscImageDevice.js";
+import { PadNav } from "./padnav.js";
 
 const { t, register, setLang, applyDom, fmtBytes, fmtDuration, fmtRelative } = i18n;
 const $ = id => document.getElementById(id);
@@ -303,6 +304,7 @@ function setStatus(txt){ const s = $("status"); s.textContent = txt; s.hidden = 
 
 // Schwere UI-Module nachladen, sobald der Kern startet
 let lazy = null;
+new PadNav().start(); // Gamepad-Navigation in Menüs und Dialogen
 const loadLazy = () => lazy || (lazy = Promise.all([import("./input.js"), import("./menu.js"), import("./states.js")]).then(([i, m, s]) => ({ i, m, s })));
 
 // ---------- Bibliothek ----------
