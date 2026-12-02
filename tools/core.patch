@@ -1,0 +1,669 @@
+diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
+index 5c8ded9..4a34a05 100644
+--- a/Source/PS2VM.cpp
++++ b/Source/PS2VM.cpp
+@@ -2,6 +2,7 @@
+ #include <exception>
+ #include <memory>
+ #include <climits>
++#include <algorithm>
+ #include <fenv.h>
+ #include "FpUtils.h"
+ #include "make_unique.h"
+@@ -237,7 +238,7 @@ void CPS2VM::ReloadFrameRateLimit()
+ 		vRefreshRate = m_ee->m_gs->GetCrtFrameRate();
+ 	}
+ 	bool limitFrameRate = CAppConfig::GetInstance().GetPreferenceBoolean(PREF_PS2_LIMIT_FRAMERATE);
+-	m_frameLimiter.SetFrameRate(limitFrameRate ? vRefreshRate : 0);
++	m_frameLimiter.SetFrameRate(limitFrameRate ? (vRefreshRate * m_speedPercent / 100) : 0);
+ 
+ 	//At 1x scale, IOP runs 8 times slower than EE
+ 	uint32 eeFreqScaled = PS2::EE_CLOCK_FREQ * m_eeFreqScaleNumerator / m_eeFreqScaleDenominator;
+@@ -253,6 +254,17 @@ void CPS2VM::ReloadFrameRateLimit()
+ 	m_spuUpdateTicksTotal *= static_cast<int64>(SAMPLES_PER_UPDATE);
+ }
+ 
++void CPS2VM::SetSpeedPercent(uint32 percent)
++{
++	m_speedPercent = std::max<uint32>(percent, 10);
++	ReloadFrameRateLimit();
++}
++
++uint32 CPS2VM::GetSpeedPercent() const
++{
++	return m_speedPercent;
++}
++
+ CVirtualMachine::STATUS CPS2VM::GetStatus() const
+ {
+ 	return m_nStatus;
+diff --git a/Source/PS2VM.h b/Source/PS2VM.h
+index c4f8be0..4a97856 100644
+--- a/Source/PS2VM.h
++++ b/Source/PS2VM.h
+@@ -70,6 +70,8 @@ public:
+ 
+ 	void SetEeFrequencyScale(uint32, uint32);
+ 	void ReloadFrameRateLimit();
++	void SetSpeedPercent(uint32);
++	uint32 GetSpeedPercent() const;
+ 
+ 	static fs::path GetStateDirectoryPath();
+ 	fs::path GenerateStatePath(unsigned int) const;
+@@ -108,6 +110,7 @@ public:
+ protected:
+ 	virtual void CreateVM();
+ 	void ResumeImpl();
++	void PauseImpl();
+ 
+ 	CMailBox m_mailBox;
+ 
+@@ -126,7 +129,6 @@ private:
+ 	void OnExecutableChange();
+ 	void OnCrtModeChange();
+ 
+-	void PauseImpl();
+ 	void DestroyImpl();
+ 
+ 	void CreateGsHandlerImpl(const CGSHandler::FactoryFunction&);
+@@ -156,6 +158,7 @@ private:
+ 
+ 	uint32 m_eeFreqScaleNumerator = 1;
+ 	uint32 m_eeFreqScaleDenominator = 1;
++	uint32 m_speedPercent = 100;
+ 	uint32 m_eeRamSize = PS2::EE_BASE_RAM_SIZE;
+ 	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
+ 	uint32 m_hblankTicksTotal = 0;
+diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
+index 57e58ba..2004d22 100644
+--- a/Source/gs/GSHandler.cpp
++++ b/Source/gs/GSHandler.cpp
+@@ -240,6 +240,23 @@ CGSHandler::PRESENTATION_VIEWPORT CGSHandler::GetPresentationViewport() const
+ 		viewport.height = viewportHeight[selectedViewport];
+ 	}
+ 	break;
++	case PRESENTATION_MODE_CROP:
++	{
++		int64 windowWidth = m_presentationParams.windowWidth;
++		int64 windowHeight = m_presentationParams.windowHeight;
++		int64 viewportWidth = windowWidth;
++		int64 viewportHeight = (sourceSize.first != 0) ? (windowWidth * sourceSize.second) / sourceSize.first : 0;
++		if(viewportHeight < windowHeight)
++		{
++			viewportHeight = windowHeight;
++			viewportWidth = (sourceSize.second != 0) ? (windowHeight * sourceSize.first) / sourceSize.second : 0;
++		}
++		viewport.offsetX = static_cast<int32>((windowWidth - viewportWidth) / 2);
++		viewport.offsetY = static_cast<int32>((windowHeight - viewportHeight) / 2);
++		viewport.width = static_cast<int32>(viewportWidth);
++		viewport.height = static_cast<int32>(viewportHeight);
++	}
++	break;
+ 	case PRESENTATION_MODE_ORIGINAL:
+ 	{
+ 		int offsetX = static_cast<int>(m_presentationParams.windowWidth - sourceSize.first) / 2;
+diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
+index 66bfe59..8fd09cc 100644
+--- a/Source/gs/GSHandler.h
++++ b/Source/gs/GSHandler.h
+@@ -97,7 +97,8 @@ public:
+ 	{
+ 		PRESENTATION_MODE_FILL,
+ 		PRESENTATION_MODE_FIT,
+-		PRESENTATION_MODE_ORIGINAL
++		PRESENTATION_MODE_ORIGINAL,
++		PRESENTATION_MODE_CROP, //Scale to cover the whole window, preserving aspect ratio (overflow is cropped)
+ 	};
+ 
+ 	enum PRIVATE_REGISTER
+diff --git a/Source/sound/SH_OpenAL/SH_OpenAL.cpp b/Source/sound/SH_OpenAL/SH_OpenAL.cpp
+index b134e53..d01a98d 100644
+--- a/Source/sound/SH_OpenAL/SH_OpenAL.cpp
++++ b/Source/sound/SH_OpenAL/SH_OpenAL.cpp
+@@ -67,6 +67,19 @@ bool CSH_OpenAL::HasFreeBuffers()
+ 	return m_availableBuffers.size() != 0;
+ }
+ 
++void CSH_OpenAL::SetGain(float gain)
++{
++	m_context.MakeCurrent();
++	alListenerf(AL_GAIN, gain);
++	alSourcef(m_source, AL_GAIN, gain);
++}
++
++void CSH_OpenAL::SetPitch(float pitch)
++{
++	m_context.MakeCurrent();
++	alSourcef(m_source, AL_PITCH, pitch);
++}
++
+ uint32 CSH_OpenAL::GetFreeBufferCount() const
+ {
+ 	return m_availableBuffers.size();
+diff --git a/Source/sound/SH_OpenAL/SH_OpenAL.h b/Source/sound/SH_OpenAL/SH_OpenAL.h
+index faf0696..3d0f830 100644
+--- a/Source/sound/SH_OpenAL/SH_OpenAL.h
++++ b/Source/sound/SH_OpenAL/SH_OpenAL.h
+@@ -27,6 +27,10 @@ public:
+ 
+ 	uint32 GetFreeBufferCount() const;
+ 
++	//Must be called from the thread that owns the AL context
++	void SetGain(float);
++	void SetPitch(float);
++
+ private:
+ 	typedef std::deque<ALuint> BufferList;
+ 
+diff --git a/Source/ui_js/InputProviderEmscripten.cpp b/Source/ui_js/InputProviderEmscripten.cpp
+index 763bc0f..a673238 100644
+--- a/Source/ui_js/InputProviderEmscripten.cpp
++++ b/Source/ui_js/InputProviderEmscripten.cpp
+@@ -34,6 +34,8 @@ enum
+ 	INPUT_KEY_9,
+ };
+ 
++constexpr uint32 VIRTUAL_KEY_BASE = 0x4000;
++
+ uint32 CInputProviderEmscripten::GetId() const
+ {
+ 	return PROVIDER_ID;
+@@ -111,3 +113,14 @@ void CInputProviderEmscripten::OnKeyUp(const EM_UTF8* code)
+ {
+ 	OnInput(MakeBindingTarget(code), 0);
+ }
++
++BINDINGTARGET CInputProviderEmscripten::MakeVirtualTarget(uint32 button)
++{
++	auto keyType = PS2::CControllerInfo::IsAxis(static_cast<PS2::CControllerInfo::BUTTON>(button)) ? BINDINGTARGET::KEYTYPE::AXIS : BINDINGTARGET::KEYTYPE::BUTTON;
++	return BINDINGTARGET(PROVIDER_ID, DeviceIdType{{0}}, VIRTUAL_KEY_BASE + button, keyType);
++}
++
++void CInputProviderEmscripten::SetVirtualValue(uint32 button, uint32 value)
++{
++	OnInput(MakeVirtualTarget(button), value);
++}
+diff --git a/Source/ui_js/InputProviderEmscripten.h b/Source/ui_js/InputProviderEmscripten.h
+index dbd0592..a7ed4c2 100644
+--- a/Source/ui_js/InputProviderEmscripten.h
++++ b/Source/ui_js/InputProviderEmscripten.h
+@@ -2,6 +2,7 @@
+ 
+ #include "input/InputProvider.h"
+ #include <emscripten/html5.h>
++#include "ControllerInfo.h"
+ 
+ class CInputProviderEmscripten : public CInputProvider
+ {
+@@ -11,6 +12,11 @@ public:
+ 
+ 	static BINDINGTARGET MakeBindingTarget(const EM_UTF8* code);
+ 
++	//Virtual (JS driven) targets, one per PS2 controller button.
++	//Digital buttons take 0/1, axes take 0..255 (0x7F is neutral).
++	static BINDINGTARGET MakeVirtualTarget(uint32 button);
++	void SetVirtualValue(uint32 button, uint32 value);
++
+ 	void OnKeyDown(const EM_UTF8*);
+ 	void OnKeyUp(const EM_UTF8*);
+ };
+diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
+index 999e24c..62b531c 100644
+--- a/Source/ui_js/Main.cpp
++++ b/Source/ui_js/Main.cpp
+@@ -1,4 +1,6 @@
+ #include <cstdio>
++#include <map>
++#include <string>
+ #include <emscripten/bind.h>
+ #include "Ps2VmJs.h"
+ #include "GSH_OpenGLJs.h"
+@@ -6,13 +8,36 @@
+ #include "input/PH_GenericInput.h"
+ #include "InputProviderEmscripten.h"
+ #include "ui_shared/StatsManager.h"
+-#include "DefaultAppConfig.h"
++#include "AppConfig.h"
++#include "PathUtils.h"
++#include <algorithm>
++#include <cmath>
++#include <atomic>
++#include <emscripten/html5.h>
++
++//Base path for all persistent data (config, memory cards, states). The web app mounts IDBFS on /persist
++//before calling initVm, so everything below it can be persisted with FS.syncfs(false, cb).
++fs::path CAppConfig::GetBasePath() const
++{
++	static const auto basePath =
++	    []() {
++		    fs::path result("/persist/play");
++		    Framework::PathUtils::EnsurePathExists(result);
++		    return result;
++	    }();
++	return basePath;
++}
+ 
+ CPs2VmJs* g_virtualMachine = nullptr;
+ CGSHandler::NewFrameEvent::Connection g_gsNewFrameConnection;
+ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE g_context = 0;
+ std::shared_ptr<CInputProviderEmscripten> g_inputProvider;
+ CSH_OpenAL* g_soundHandler = nullptr;
++std::atomic<uint32> g_vblankCount{0};
++CPS2VM::NewFrameEvent::Connection g_vmNewFrameConnection;
++int g_aspectMode = 0;
++uint32 g_presentationWidth = 640;
++uint32 g_presentationHeight = 480;
+ 
+ int main(int argc, const char** argv)
+ {
+@@ -20,24 +45,6 @@ int main(int argc, const char** argv)
+ 	return 0;
+ }
+ 
+-EM_BOOL keyboardCallback(int eventType, const EmscriptenKeyboardEvent* keyEvent, void* userData)
+-{
+-	if(keyEvent->repeat)
+-	{
+-		return true;
+-	}
+-	switch(eventType)
+-	{
+-	case EMSCRIPTEN_EVENT_KEYDOWN:
+-		g_inputProvider->OnKeyDown(keyEvent->code);
+-		break;
+-	case EMSCRIPTEN_EVENT_KEYUP:
+-		g_inputProvider->OnKeyUp(keyEvent->code);
+-		break;
+-	}
+-	return true;
+-}
+-
+ extern "C" void initVm()
+ {
+ 	EmscriptenWebGLContextAttributes attr;
+@@ -71,36 +78,13 @@ extern "C" void initVm()
+ 		g_inputProvider = std::make_shared<CInputProviderEmscripten>();
+ 		bindingManager.RegisterInputProvider(g_inputProvider);
+ 
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::START, CInputProviderEmscripten::MakeBindingTarget("Enter"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::SELECT, CInputProviderEmscripten::MakeBindingTarget("Backspace"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::DPAD_LEFT, CInputProviderEmscripten::MakeBindingTarget("ArrowLeft"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::DPAD_RIGHT, CInputProviderEmscripten::MakeBindingTarget("ArrowRight"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::DPAD_UP, CInputProviderEmscripten::MakeBindingTarget("ArrowUp"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::DPAD_DOWN, CInputProviderEmscripten::MakeBindingTarget("ArrowDown"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::SQUARE, CInputProviderEmscripten::MakeBindingTarget("KeyA"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::CROSS, CInputProviderEmscripten::MakeBindingTarget("KeyZ"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::TRIANGLE, CInputProviderEmscripten::MakeBindingTarget("KeyS"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::CIRCLE, CInputProviderEmscripten::MakeBindingTarget("KeyX"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::L1, CInputProviderEmscripten::MakeBindingTarget("Key1"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::L2, CInputProviderEmscripten::MakeBindingTarget("Key2"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::L3, CInputProviderEmscripten::MakeBindingTarget("Key3"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::R1, CInputProviderEmscripten::MakeBindingTarget("Key8"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::R2, CInputProviderEmscripten::MakeBindingTarget("Key9"));
+-		bindingManager.SetSimpleBinding(0, PS2::CControllerInfo::R3, CInputProviderEmscripten::MakeBindingTarget("Key0"));
+-
+-		bindingManager.SetSimulatedAxisBinding(0, PS2::CControllerInfo::ANALOG_LEFT_X,
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyF"),
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyH"));
+-		bindingManager.SetSimulatedAxisBinding(0, PS2::CControllerInfo::ANALOG_LEFT_Y,
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyT"),
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyG"));
+-
+-		bindingManager.SetSimulatedAxisBinding(0, PS2::CControllerInfo::ANALOG_RIGHT_X,
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyJ"),
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyL"));
+-		bindingManager.SetSimulatedAxisBinding(0, PS2::CControllerInfo::ANALOG_RIGHT_Y,
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyI"),
+-		                                       CInputProviderEmscripten::MakeBindingTarget("KeyK"));
++		//All pad 0 controls are driven by JS through setButton/setAnalog (virtual targets).
++		for(uint32 button = 0; button < PS2::CControllerInfo::MAX_BUTTONS; button++)
++		{
++			bindingManager.SetSimpleBinding(0, static_cast<PS2::CControllerInfo::BUTTON>(button), CInputProviderEmscripten::MakeVirtualTarget(button));
++		}
++		//Bindings start at 0 which would mean "stick fully deflected": put axes to neutral (0x7F).
++		bindingManager.ResetBindingValues();
+ 	}
+ 
+ 	{
+@@ -108,15 +92,10 @@ extern "C" void initVm()
+ 		g_virtualMachine->CreateSoundHandler(CSH_OpenALProxy::GetFactoryFunction(g_soundHandler));
+ 	}
+ 
++	g_vmNewFrameConnection = g_virtualMachine->OnNewFrame.Connect([]() { g_vblankCount++; });
+ 	g_gsNewFrameConnection = g_virtualMachine->GetGSHandler()->OnNewFrame.Connect(std::bind(&CStatsManager::OnGsNewFrame, &CStatsManager::GetInstance(), std::placeholders::_1));
+ 
+-	EMSCRIPTEN_RESULT result = EMSCRIPTEN_RESULT_SUCCESS;
+-
+-	result = emscripten_set_keydown_callback("#outputCanvas", nullptr, false, &keyboardCallback);
+-	assert(result == EMSCRIPTEN_RESULT_SUCCESS);
+-
+-	result = emscripten_set_keyup_callback("#outputCanvas", nullptr, false, &keyboardCallback);
+-	assert(result == EMSCRIPTEN_RESULT_SUCCESS);
++	//Keyboard events are handled in JS (InputManager) and injected through setButton.
+ }
+ 
+ void bootElf(std::string path)
+@@ -139,6 +118,148 @@ void clearStats()
+ 	CStatsManager::GetInstance().ClearStats();
+ }
+ 
++void pauseGame()
++{
++	g_virtualMachine->PauseGame();
++}
++
++void resumeGame()
++{
++	g_virtualMachine->ResumeGame();
++}
++
++bool isPaused()
++{
++	return g_virtualMachine->IsGamePaused();
++}
++
++void resetGame()
++{
++	g_virtualMachine->ResetGame();
++}
++
++bool saveState(std::string path)
++{
++	return g_virtualMachine->SaveStateBlocking(path);
++}
++
++bool loadState(std::string path)
++{
++	return g_virtualMachine->LoadStateBlocking(path);
++}
++
++void setSpeed(int percent)
++{
++	percent = std::clamp(percent, 25, 800);
++	g_virtualMachine->SetSpeedPercent(static_cast<uint32>(percent));
++	//Keep audio in sync with the emulation speed (pitch shift)
++	g_soundHandler->SetPitch(static_cast<float>(percent) / 100.0f);
++}
++
++void setResolutionFactor(int factor)
++{
++	factor = std::clamp(factor, 1, 4);
++	CAppConfig::GetInstance().SetPreferenceInteger(PREF_CGSH_OPENGL_RESOLUTION_FACTOR, factor);
++	g_virtualMachine->GetGSHandler()->NotifyPreferencesChanged();
++}
++
++void applyPresentationParams()
++{
++	CGSHandler::PRESENTATION_PARAMS params;
++	switch(g_aspectMode)
++	{
++	case 1:
++		params.mode = CGSHandler::PRESENTATION_MODE_CROP;
++		break;
++	case 2:
++		params.mode = CGSHandler::PRESENTATION_MODE_FILL;
++		break;
++	default:
++		params.mode = CGSHandler::PRESENTATION_MODE_FIT;
++		break;
++	}
++	params.windowWidth = g_presentationWidth;
++	params.windowHeight = g_presentationHeight;
++	g_virtualMachine->GetGSHandler()->SetPresentationParams(params);
++}
++
++void setAspectMode(int mode)
++{
++	g_aspectMode = std::clamp(mode, 0, 2);
++	applyPresentationParams();
++}
++
++//Size of the output framebuffer in pixels. Must match canvas.width/height (set both from JS on resize).
++void setPresentationSize(int width, int height)
++{
++	g_presentationWidth = std::max(width, 1);
++	g_presentationHeight = std::max(height, 1);
++	applyPresentationParams();
++}
++
++void setMuted(bool muted)
++{
++	g_soundHandler->SetGain(muted ? 0.0f : 1.0f);
++}
++
++//Diagnostics: number of emulated vblanks since start, and the current value (0..255 axis / 0..1 button) of a pad 0 control.
++uint32 getVblankCount()
++{
++	return g_vblankCount;
++}
++
++int getPadValue(std::string name)
++{
++	static const char* const names[] = {"LX", "LY", "RX", "RY", "Up", "Down", "Left", "Right", "Select", "Start", "Square", "Triangle", "Circle", "Cross", "L1", "L2", "L3", "R1", "R2", "R3"};
++	for(uint32 i = 0; i < PS2::CControllerInfo::MAX_BUTTONS; i++)
++	{
++		if(name == names[i])
++		{
++			auto padHandler = static_cast<CPH_GenericInput*>(g_virtualMachine->GetPadHandler());
++			return static_cast<int>(padHandler->GetBindingManager().GetBindingValue(0, static_cast<PS2::CControllerInfo::BUTTON>(i)));
++		}
++	}
++	return -1;
++}
++
++void setAnalog(int stick, float x, float y)
++{
++	auto toAxis = [](float v) {
++		v = std::clamp(v, -1.0f, 1.0f);
++		return static_cast<uint32>(std::clamp(static_cast<int>(std::floor(127.5f + v * 127.5f)), 0, 255));
++	};
++	auto axisX = (stick == 0) ? PS2::CControllerInfo::ANALOG_LEFT_X : PS2::CControllerInfo::ANALOG_RIGHT_X;
++	auto axisY = (stick == 0) ? PS2::CControllerInfo::ANALOG_LEFT_Y : PS2::CControllerInfo::ANALOG_RIGHT_Y;
++	g_inputProvider->SetVirtualValue(axisX, toAxis(x));
++	g_inputProvider->SetVirtualValue(axisY, toAxis(y));
++}
++
++void setButton(std::string name, bool down)
++{
++	static const std::map<std::string, PS2::CControllerInfo::BUTTON> buttonMap =
++	    {
++	        {"Up", PS2::CControllerInfo::DPAD_UP},
++	        {"Down", PS2::CControllerInfo::DPAD_DOWN},
++	        {"Left", PS2::CControllerInfo::DPAD_LEFT},
++	        {"Right", PS2::CControllerInfo::DPAD_RIGHT},
++	        {"Cross", PS2::CControllerInfo::CROSS},
++	        {"Circle", PS2::CControllerInfo::CIRCLE},
++	        {"Square", PS2::CControllerInfo::SQUARE},
++	        {"Triangle", PS2::CControllerInfo::TRIANGLE},
++	        {"L1", PS2::CControllerInfo::L1},
++	        {"L2", PS2::CControllerInfo::L2},
++	        {"L3", PS2::CControllerInfo::L3},
++	        {"R1", PS2::CControllerInfo::R1},
++	        {"R2", PS2::CControllerInfo::R2},
++	        {"R3", PS2::CControllerInfo::R3},
++	        {"Start", PS2::CControllerInfo::START},
++	        {"Select", PS2::CControllerInfo::SELECT},
++	    };
++	auto it = buttonMap.find(name);
++	if(it == buttonMap.end()) return;
++	g_inputProvider->SetVirtualValue(it->second, down ? 1 : 0);
++}
++
+ EMSCRIPTEN_BINDINGS(Play)
+ {
+ 	using namespace emscripten;
+@@ -147,4 +268,19 @@ EMSCRIPTEN_BINDINGS(Play)
+ 	function("bootDiscImage", &bootDiscImage);
+ 	function("getFrames", &getFrames);
+ 	function("clearStats", &clearStats);
++	function("pause", &pauseGame);
++	function("resume", &resumeGame);
++	function("isPaused", &isPaused);
++	function("reset", &resetGame);
++	function("saveState", &saveState);
++	function("loadState", &loadState);
++	function("setSpeed", &setSpeed);
++	function("setResolutionFactor", &setResolutionFactor);
++	function("setAspectMode", &setAspectMode);
++	function("setPresentationSize", &setPresentationSize);
++	function("setMuted", &setMuted);
++	function("setAnalog", &setAnalog);
++	function("setButton", &setButton);
++	function("getVblankCount", &getVblankCount);
++	function("getPadValue", &getPadValue);
+ }
+diff --git a/Source/ui_js/Ps2VmJs.cpp b/Source/ui_js/Ps2VmJs.cpp
+index b779dbe..a1d3c64 100644
+--- a/Source/ui_js/Ps2VmJs.cpp
++++ b/Source/ui_js/Ps2VmJs.cpp
+@@ -46,10 +46,14 @@ void CPs2VmJs::CreateVM()
+ 
+ void CPs2VmJs::BootElf(std::string path)
+ {
++	m_lastBootType = BOOT_ELF;
++	m_lastBootPath = path;
++	m_gamePaused = false;
+ 	m_mailBox.SendCall([this, path]() {
+ 		printf("Loading '%s'...\r\n", path.c_str());
+ 		try
+ 		{
++			PauseImpl();
+ 			Reset();
+ 			m_ee->m_os->BootFromFile(path);
+ 		}
+@@ -65,10 +69,14 @@ void CPs2VmJs::BootElf(std::string path)
+ 
+ void CPs2VmJs::BootDiscImage(std::string path)
+ {
++	m_lastBootType = BOOT_DISC;
++	m_lastBootPath = path;
++	m_gamePaused = false;
+ 	m_mailBox.SendCall([this, path]() {
+ 		printf("Loading '%s'...\r\n", path.c_str());
+ 		try
+ 		{
++			PauseImpl();
+ 			CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, path);
+ 			Reset();
+ 			m_ee->m_os->BootFromCDROM();
+@@ -81,4 +89,67 @@ void CPs2VmJs::BootDiscImage(std::string path)
+ 		printf("Starting...\r\n");
+ 		ResumeImpl();
+ 	});
+-}
+\ No newline at end of file
++}
++
++void CPs2VmJs::PauseGame()
++{
++	m_gamePaused = true;
++	m_mailBox.SendCall([this]() { PauseImpl(); });
++}
++
++void CPs2VmJs::ResumeGame()
++{
++	if(m_lastBootType == BOOT_NONE) return;
++	m_gamePaused = false;
++	m_mailBox.SendCall([this]() { ResumeImpl(); });
++}
++
++bool CPs2VmJs::IsGamePaused() const
++{
++	return m_gamePaused;
++}
++
++void CPs2VmJs::ResetGame()
++{
++	switch(m_lastBootType)
++	{
++	case BOOT_ELF:
++		BootElf(m_lastBootPath);
++		break;
++	case BOOT_DISC:
++		BootDiscImage(m_lastBootPath);
++		break;
++	default:
++		break;
++	}
++}
++
++bool CPs2VmJs::SaveStateBlocking(const std::string& path)
++{
++	try
++	{
++		auto parent = fs::path(path).parent_path();
++		if(!parent.empty())
++		{
++			std::error_code ec;
++			fs::create_directories(parent, ec);
++		}
++		return SaveState(fs::path(path)).get();
++	}
++	catch(...)
++	{
++		return false;
++	}
++}
++
++bool CPs2VmJs::LoadStateBlocking(const std::string& path)
++{
++	try
++	{
++		return LoadState(fs::path(path)).get();
++	}
++	catch(...)
++	{
++		return false;
++	}
++}
+diff --git a/Source/ui_js/Ps2VmJs.h b/Source/ui_js/Ps2VmJs.h
+index 4484d5d..ff6afc6 100644
+--- a/Source/ui_js/Ps2VmJs.h
++++ b/Source/ui_js/Ps2VmJs.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <atomic>
++#include <string>
+ #include "PS2VM.h"
+ 
+ class CPs2VmJs : public CPS2VM
+@@ -9,4 +11,24 @@ public:
+ 
+ 	void BootElf(std::string);
+ 	void BootDiscImage(std::string);
++
++	//Asynchronous pause/resume (executed on the emulation thread). IsGamePaused reflects the request immediately.
++	void PauseGame();
++	void ResumeGame();
++	bool IsGamePaused() const;
++	void ResetGame();
++	bool SaveStateBlocking(const std::string&);
++	bool LoadStateBlocking(const std::string&);
++
++private:
++	enum BOOT_TYPE
++	{
++		BOOT_NONE,
++		BOOT_ELF,
++		BOOT_DISC,
++	};
++
++	std::atomic<bool> m_gamePaused{true};
++	BOOT_TYPE m_lastBootType = BOOT_NONE;
++	std::string m_lastBootPath;
+ };
+diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
+--- a/Source/ui_js/CMakeLists.txt
++++ b/Source/ui_js/CMakeLists.txt
+@@ -55,8 +55,9 @@
+ target_link_options(Play PRIVATE "-sMODULARIZE=1")
+ target_link_options(Play PRIVATE "-sEXPORT_ES6=1")
+ target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
+-target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
++target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'IDBFS', 'HEAPU8']")
+ target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
++target_link_options(Play PRIVATE "-lidbfs.js")
+ target_link_options(Play PRIVATE "-sALLOW_TABLE_GROWTH")
+ target_link_options(Play PRIVATE "-sALLOW_MEMORY_GROWTH")
+ #target_link_options(Play PRIVATE "-sASSERTIONS=2")
