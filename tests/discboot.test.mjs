@@ -17,8 +17,8 @@ const res = await pg.evaluate(async () => {
   const lines = []; const { default: Play } = await import("/Play.js"); const { default: DD } = await import("/DiscImageDevice.js");
   const mod = await Play({ locateFile: p => "/" + p, mainScriptUrlOrBlob: location.origin + "/Play.js", print: s => lines.push("o:" + s), printErr: s => lines.push("e:" + s) });
   mod.FS.mkdir("/work"); mod.discImageDevice = new DD(mod); mod.ccall("initVm", "", [], []);
-  const f = new File([await (await fetch("/test.iso")).arrayBuffer()], process.env.TEST_ISO || "/tmp/ps2-test.iso");
-  mod.discImageDevice.setFile(f); mod.bootDiscImage(process.env.TEST_ISO || "/tmp/ps2-test.iso");
+  const f = new File([await (await fetch("/test.iso")).arrayBuffer()], "test.iso");
+  mod.discImageDevice.setFile(f); mod.bootDiscImage("test.iso");
   await new Promise(r => setTimeout(r, 6000));
   return { lines: lines.filter(l => !/Registered function/.test(l)).slice(-25), frames: mod.getFrames(), stats: mod.discImageDevice.stats };
 });
