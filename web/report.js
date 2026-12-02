@@ -56,13 +56,13 @@ export function buildIssueUrl(parts, slug = repoSlug(), title = `${TITLE_PREFIX}
 const DE = {
   title: "Problem melden", intro: "Das hilft, den Fehler zu beheben. Du siehst unten genau, was gesendet wird. Es geht erst raus, wenn du auf GitHub bestätigst.",
   note: "Was ist passiert? (optional)", game: "Spiel angeben", gameHint: "Titel und Seriennummer helfen bei spielspezifischen Fehlern.",
-  send: "Auf GitHub melden", copy: "Bericht kopieren", cancel: "Abbrechen", copied: "Kopiert", truncated: "Das Log wurde gekürzt. Über „Bericht kopieren“ erhältst du den vollständigen Text.",
+  send: "Auf GitHub melden", copy: "Bericht kopieren", cancel: "Abbrechen", copied: "Kopiert", copyFail: "Kopieren nicht möglich – Text markieren und kopieren", truncated: "Das Log wurde gekürzt. Über „Bericht kopieren“ erhältst du den vollständigen Text.",
   autoTitle: "Das Spiel scheint zu hängen", autoText: "Seit 15 Sekunden werden keine Bilder angezeigt.", autoYes: "Problem melden", autoNo: "Schließen",
 };
 const EN = {
   title: "Report a problem", intro: "This helps fix the bug. You see exactly what is sent below. Nothing leaves your device until you confirm on GitHub.",
   note: "What happened? (optional)", game: "Include game", gameHint: "Title and serial help with game-specific bugs.",
-  send: "Report on GitHub", copy: "Copy report", cancel: "Cancel", copied: "Copied", truncated: "The log was shortened. Use “Copy report” for the full text.",
+  send: "Report on GitHub", copy: "Copy report", cancel: "Cancel", copied: "Copied", copyFail: "Copy failed – select the text and copy it", truncated: "The log was shortened. Use “Copy report” for the full text.",
   autoTitle: "The game seems stuck", autoText: "No frames for 15 seconds.", autoYes: "Report problem", autoNo: "Dismiss",
 };
 const tr = (k, t) => (t && t("report." + k) !== "report." + k && t("report." + k)) || ((navigator.language || "de").startsWith("de") ? DE : EN)[k];
@@ -81,21 +81,47 @@ export function openReportSheet(o){
   if(!ctx.game) gameRow.hidden = true;
   const pre = el("pre", "rp-pre"), warn = el("p", "rp-warn"); warn.hidden = true;
   const send = el("button", "rp-btn primary", tr("send", o.t)), copy = el("button", "rp-btn", tr("copy", o.t)), cancel = el("button", "rp-btn", tr("cancel", o.t));
+  pre.tabIndex = 0;
   let current;
+  const info = o.diag.systemInfo();
   const refresh = () => {
-    const parts = buildReport({ info: o.diag.systemInfo(), lines: o.diag.lines, extra: ctx, includeGame: cb.checked, note: note.value, kind: o.kind });
+    const parts = buildReport({ info, lines: o.diag.lines, extra: ctx, includeGame: cb.checked, note: note.value, kind: o.kind });
     current = buildIssueUrl(parts); current.full = `${parts.head}\n\n${parts.sys}\n\n\`\`\`\n${parts.lines.join("\n")}\n\`\`\``;
     pre.textContent = current.body; warn.textContent = tr("truncated", o.t); warn.hidden = !current.truncated;
   };
   note.addEventListener("input", refresh); cb.addEventListener("change", refresh);
   send.onclick = () => { window.open(current.url, "_blank", "noopener"); close(); };
-  copy.onclick = async () => { try { await navigator.clipboard.writeText(current.full); copy.textContent = tr("copied", o.t); } catch { pre.focus(); } };
-  const close = () => { back.remove(); doc.removeEventListener("keydown", onKey); o.onClose && o.onClose(); };
-  const onKey = e => { if(e.key === "Escape") close(); };
-  cancel.onclick = close; back.addEventListener("pointerdown", e => { if(e.target === back) close(); }); doc.addEventListener("keydown", onKey);
+  copy.setAttribute("aria-live", "polite");
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(current.full); copy.textContent = tr("copied", o.t); }
+    catch {
+      try { const r = doc.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); pre.focus(); } catch {}
+      copy.textContent = tr("copyFail", o.t);
+    }
+  };
+  const opener = doc.activeElement, inerted = [];
+  const close = () => {
+    back.remove(); doc.removeEventListener("keydown", onKey, true);
+    for(const n of inerted) n.inert = false;
+    try { opener && opener.focus && opener.focus(); } catch {}
+    o.onClose && o.onClose();
+  };
+  const onKey = e => {
+    if(e.key === "Escape"){ e.stopPropagation(); close(); return; }
+    if(e.key === "Tab"){
+      const f = [...sheet.querySelectorAll("button,textarea,input,pre[tabindex]")].filter(x => !x.hidden && !x.closest("[hidden]"));
+      if(!f.length) return; const a = f[0], z = f[f.length - 1];
+      if(e.shiftKey && doc.activeElement === a){ e.preventDefault(); z.focus(); }
+      else if(!e.shiftKey && doc.activeElement === z){ e.preventDefault(); a.focus(); }
+      else if(!sheet.contains(doc.activeElement)){ e.preventDefault(); a.focus(); }
+    }
+  };
+  cancel.onclick = close; back.addEventListener("pointerdown", e => { if(e.target === back) close(); }); doc.addEventListener("keydown", onKey, true);
   const btns = el("div", "rp-btns"); btns.append(send, copy, cancel);
   sheet.append(el("h2", "rp-h", tr("title", o.t)), el("p", "rp-p", tr("intro", o.t)), note, gameRow, pre, warn, btns);
-  back.append(sheet); root.append(back); refresh(); send.focus();
+  back.append(sheet); root.append(back);
+  for(const n of [...root.children]) if(n !== back && !n.inert && n.tagName !== "SCRIPT"){ n.inert = true; inerted.push(n); }
+  refresh(); send.focus();
   return close;
 }
 

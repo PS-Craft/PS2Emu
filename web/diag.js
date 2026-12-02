@@ -29,13 +29,22 @@ export class Diagnostics extends EventTarget {
     }
     if(fps > 0) this._stalled = false;
   }
-  systemInfo(){
+  _probeGl(){
     let gl = {};
     try {
       const c = document.createElement("canvas"), g = c.getContext("webgl2");
-      if(g){ const d = g.getExtension("WEBGL_debug_renderer_info"); gl = { version: g.getParameter(g.VERSION), renderer: d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER), maxTex: g.getParameter(g.MAX_TEXTURE_SIZE) }; }
-      else gl = { error: "WebGL2 nicht verfügbar" };
+      if(g){
+        const d = g.getExtension("WEBGL_debug_renderer_info");
+        gl = { version: g.getParameter(g.VERSION), renderer: d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER), maxTex: g.getParameter(g.MAX_TEXTURE_SIZE) };
+        try { const l = g.getExtension("WEBGL_lose_context"); if(l) l.loseContext(); } catch {}
+      } else gl = { error: "WebGL2 nicht verfügbar" };
+      c.width = c.height = 0;
     } catch(e){ gl = { error: String(e) }; }
+    return gl;
+  }
+  /** Systeminfos; die WebGL-Sonde läuft nur einmal (Kontexte sind auf iOS knapp). */
+  systemInfo(){
+    const gl = this._gl || (this._gl = this._probeGl());
     return {
       ua: navigator.userAgent, isolated: self.crossOriginIsolated, sab: typeof SharedArrayBuffer !== "undefined",
       offscreenCanvas: typeof OffscreenCanvas !== "undefined", cores: navigator.hardwareConcurrency, memGB: navigator.deviceMemory || null,

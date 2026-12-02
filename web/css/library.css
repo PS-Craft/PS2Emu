@@ -1,7 +1,7 @@
 /* Bibliothek: Cover-Raster, Listenansicht (inset grouped), Kontextmenue. Reines Modul-CSS (Praefix .lib-). */
 :root {
-  --lib-bg: #f2f2f7; --lib-card: #fff; --lib-label: #000; --lib-label2: rgba(60,60,67,.6);
-  --lib-sep: rgba(60,60,67,.29); --lib-fill: rgba(120,120,128,.12); --lib-tint: #007aff; --lib-red: #ff3b30;
+  --lib-bg: #f2f2f7; --lib-card: #fff; --lib-label: #000; --lib-label2: rgba(60,60,67,.76);
+  --lib-sep: rgba(60,60,67,.29); --lib-fill: rgba(120,120,128,.12); --lib-tint: #0062cc; --lib-red: #ff3b30;
   --lib-glass: rgba(246,246,246,.78); --lib-shadow: 0 1px 2px rgba(0,0,0,.12), 0 6px 18px rgba(0,0,0,.12);
 }
 @media (prefers-color-scheme: dark) {

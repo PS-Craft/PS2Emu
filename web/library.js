@@ -237,14 +237,14 @@ if(m.t==='open'){const r=await navigator.storage.getDirectory();const d=await r.
 const fh=await d.getFileHandle(m.name,{create:true});h=await fh.createSyncAccessHandle();h.truncate(0);pos=0;self.postMessage({t:'ok'});}
 else if(m.t==='chunk'){const u=new Uint8Array(m.buf);let w=0;while(w<u.length){const n=h.write(u.subarray(w),{at:pos+w});if(!n)throw new Error('write failed');w+=n;}pos+=u.length;self.postMessage({t:'ok'});}
 else if(m.t==='close'){if(h){h.flush();h.close();h=null;}self.postMessage({t:'ok'});}
-}catch(err){try{if(h){h.close();h=null;}}catch(_){}self.postMessage({t:'err',msg:String((err&&err.message)||err)});}};`;
+}catch(err){try{if(h){h.close();h=null;}}catch(_){}self.postMessage({t:'err',name:String((err&&err.name)||''),msg:String((err&&err.message)||err)});}};`;
 
 /** Schreibt ueber einen kleinen Inline-Worker mit SyncAccessHandle (iOS Safari < 26 hat kein createWritable). */
 class WorkerWriter {
   constructor(dirName, name) { this.dirName = dirName; this.name = name; }
   _call(msg, transfer) {
     return new Promise((res, rej) => {
-      this.w.onmessage = e => (e.data.t === 'ok' ? res() : rej(new Error(e.data.msg)));
+      this.w.onmessage = e => (e.data.t === 'ok' ? res() : rej(Object.assign(new Error(e.data.msg), e.data.name ? { name: e.data.name } : {})));
       this.w.onerror = e => rej(new Error(e.message || 'worker error'));
       this.w.postMessage(msg, transfer || []);
     });
@@ -308,13 +308,26 @@ export class Library {
       }
       this.entries.set(e.id, e);
     }
+    await this._sweepOrphans();
     return this;
+  }
+
+  /** Loescht OPFS-Dateien ohne Metadaten-Eintrag (Reste abgebrochener Importe). */
+  async _sweepOrphans() {
+    if (!this.dir || !this.dir.entries) return;
+    try {
+      const known = new Set([...this.entries.values()].map((e) => e.storedName).filter(Boolean));
+      const orphans = [];
+      for await (const [name, h] of this.dir.entries()) if (h.kind === 'file' && !known.has(name)) orphans.push(name);
+      for (const n of orphans) { try { await this.dir.removeEntry(n); } catch (e) { /* belegt */ } }
+    } catch (e) { /* optional */ }
   }
 
   _pub(e) {
     const o = {};
     for (const k of PUBLIC_FIELDS) o[k] = e[k] === undefined ? null : e[k];
     if (e.missing) o.missing = true;
+    if (e.storage === 'mem') o.volatile = true; // nur im Arbeitsspeicher, nach Neustart weg
     return o;
   }
   _get(id) {
@@ -357,15 +370,20 @@ export class Library {
     const serial = await readSerial(file);
     let storage = 'mem';
     if (this.dir) {
+      // frueh scheitern, wenn der Platz erkennbar nicht reicht
+      try {
+        const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+        if (est && est.quota && est.quota - (est.usage || 0) < file.size) {
+          throw Object.assign(new Error('Not enough storage (quota)'), { name: 'QuotaExceededError' });
+        }
+      } catch (err) { if (err && err.name === 'QuotaExceededError') throw err; }
       try {
         await this._copyToOpfs(file, storedName, opts);
         storage = 'opfs';
       } catch (err) {
         try { await this.dir.removeEntry(storedName); } catch (e) { /* nichts da */ }
-        if (err && (err.name === 'AbortError' || (opts.signal && opts.signal.aborted))) throw err;
-        // sonstiger Fehler (z. B. Quota): auf Speicher-Fallback ausweichen nur bei kleinen Dateien
-        if (err && /quota/i.test(err.name + err.message)) throw err;
-        storage = 'mem';
+        // Jeder Schreibfehler ist ein harter Fehler: sonst bliebe das Spiel nur im Speicher und waere nach dem Neustart weg
+        throw err;
       }
     }
     if (storage === 'mem') {

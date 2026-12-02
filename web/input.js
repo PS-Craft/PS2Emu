@@ -493,9 +493,11 @@ export class InputManager extends EventTarget {
       if (!act) return;
       if (down && (e.metaKey || e.ctrlKey || e.altKey)) return;
       if (this._editing) return;
+      // Menue/Dialoge/Buttons brauchen Enter, Pfeile, Backspace selbst: nicht abfangen
+      if (this._paused && act !== 'Menu') return;
+      if (act !== 'Menu' && e.target && e.target.closest && e.target.closest('button,[role=button],[role=radio],[role=switch],a[href],.pm-overlay,.dlg,.rp-sheet,#settings')) return;
       e.preventDefault();
       if (e.repeat) return;
-      if (this._paused && act !== 'Menu') { return; }
       this._action(act, 'key:' + e.code, down, true);
     };
     this._onBlur = () => { this._releaseAll(); };
