@@ -1,0 +1,17 @@
+import assert from "node:assert";
+import { buildReport, buildIssueUrl, redact, repoSlug } from "../web/report.js";
+assert.equal(repoSlug({ hostname: "ps-craft.github.io", pathname: "/ps2emu/" }), "ps-craft/ps2emu");
+assert.equal(repoSlug({ hostname: "localhost", pathname: "/" }), "PS-Craft/PS2Emu");
+assert.deepEqual(redact(["Loading 'Red Dead.iso'...", "x Red Dead y"], "Red Dead.iso"), ["Loading '<spiel>'...", "x <spiel> y"]);
+const lines = Array.from({ length: 400 }, (_, i) => `${i}s core: Zeile ${i} ` + "x".repeat(60));
+const extra = { fps: [0, 0, 30, 60], build: "abc", disc: { reads: 3 }, game: { serial: "SLUS_000.01", title: "Test", fileName: "Test Game.iso" } };
+let p = buildReport({ info: { ua: "UA" }, lines: ["Loading 'Test Game.iso'"], extra, includeGame: false, note: "Schwarzer Bildschirm", kind: "Stillstand" });
+assert(!p.head.includes("SLUS") && !p.lines[0].includes("Test Game"), "Spiel darf ohne Zustimmung nicht enthalten sein");
+p = buildReport({ info: { ua: "UA" }, lines: ["Loading 'Test Game.iso'"], extra, includeGame: true });
+assert(p.head.includes("SLUS_000.01") && p.lines[0].includes("Test Game"));
+p = buildReport({ info: { ua: "UA" }, lines, extra, includeGame: false });
+const r = buildIssueUrl(p, "PS-Craft/PS2Emu");
+assert(r.url.length <= 7000 && r.truncated && r.lines >= 5, `url ${r.url.length}`);
+assert(r.url.startsWith("https://github.com/PS-Craft/PS2Emu/issues/new?title="));
+assert(decodeURIComponent(r.url).includes("Zeile 399"), "neueste Zeilen bleiben erhalten");
+console.log("report OK, url", r.url.length, "lines", r.lines);

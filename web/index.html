@@ -2,89 +2,99 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PS2">
-<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="css/library.css">
+<link rel="stylesheet" href="css/input.css">
+<link rel="stylesheet" href="css/menu.css">
+<link rel="stylesheet" href="css/report.css">
 <title>PS2 Emulator</title>
 <script src="coi-sw-register.js"></script>
 </head>
 <body>
+
+<!-- Bibliothek -->
 <main id="library" class="screen">
-  <header class="large-title">
-    <h1>Spiele</h1>
-    <p id="status" class="footnote">Emulator wird geladen …</p>
+  <header class="nav">
+    <h1 data-i18n="app.games">Spiele</h1>
+    <div class="nav-actions">
+      <button id="btn-add" class="nav-btn" type="button" data-i18n-aria-label="app2.add" aria-label="Spiel hinzufügen" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="btn-settings" class="nav-btn" type="button" data-i18n-aria-label="app.settings" aria-label="Einstellungen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
   </header>
 
-  <section class="group" aria-label="Spiel starten">
-    <label class="row tappable" id="pick-row">
-      <span class="row-icon blue" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
-      </span>
-      <span class="row-text"><span class="row-title">Spiel auswählen</span>
-      <span class="row-sub">ISO, CSO, CHD, ISZ, BIN oder ELF</span></span>
-      <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
-      <input id="file" type="file" disabled>
-    </label>
-  </section>
-  <p class="group-footer">Die Datei bleibt auf deinem Gerät und wird direkt gestreamt. Es wird kein BIOS benötigt.</p>
+  <div id="banners"></div>
 
-  <section class="group" id="recent-group" hidden>
-    <h2 class="group-header">Zuletzt gespielt</h2>
-    <div id="recent"></div>
-  </section>
+  <div id="toolbar" class="toolbar" hidden>
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <input id="search" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="app2.search" placeholder="Suchen">
+    </label>
+    <select id="sort" class="pill-select" data-i18n-aria-label="app2.sort" aria-label="Sortierung">
+      <option value="recent" data-i18n="app2.sortRecent">Zuletzt gespielt</option>
+      <option value="title" data-i18n="app2.sortTitle">Titel</option>
+      <option value="added" data-i18n="app2.sortAdded">Hinzugefügt</option>
+      <option value="time" data-i18n="app2.sortTime">Spielzeit</option>
+    </select>
+    <div class="seg" role="group" data-i18n-aria-label="app2.view" aria-label="Ansicht">
+      <button id="view-grid" type="button" data-i18n-aria-label="app2.viewGrid" aria-label="Raster" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></button>
+      <button id="view-list" type="button" data-i18n-aria-label="app2.viewList" aria-label="Liste" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
 
-  <section class="group" aria-label="Einstellungen">
-    <label class="row">
-      <span class="row-text"><span class="row-title">Touch-Steuerung</span></span>
-      <span class="switch"><input type="checkbox" id="opt-touch" checked><i></i></span>
-    </label>
-    <label class="row">
-      <span class="row-text"><span class="row-title">Bilder pro Sekunde anzeigen</span></span>
-      <span class="switch"><input type="checkbox" id="opt-fps" checked><i></i></span>
-    </label>
-  </section>
+  <p id="status" class="footnote" role="status" data-i18n="app.loading">Emulator wird geladen …</p>
+  <div id="progress" class="lib-progress" hidden><i></i></div>
+  <div id="lib-content"></div>
   <p class="group-footer" id="version"></p>
 </main>
 
+<!-- Einstellungen -->
+<section id="settings" class="screen sheet-page" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <header class="nav slim">
+    <h1 id="settings-title" data-i18n="app.settings">Einstellungen</h1>
+    <button id="settings-close" class="text-btn" type="button" data-i18n="app2.done">Fertig</button>
+  </header>
+  <div id="settings-body" class="settings-body"></div>
+</section>
+
+<!-- Spielansicht -->
 <div id="stage" class="screen" hidden>
   <canvas id="outputCanvas" width="640" height="480" tabindex="0"></canvas>
   <div id="hud">
     <div class="glass pill top-bar">
-      <button id="btn-exit" class="icon-btn" aria-label="Beenden"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <button id="btn-menu" class="icon-btn" type="button" data-i18n-aria-label="app2.menu" aria-label="Menü">
+        <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+      </button>
       <span id="fps" class="mono">0 fps</span>
-      <button id="btn-fs" class="icon-btn" aria-label="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="btn-fs" class="icon-btn" type="button" data-i18n-aria-label="app.fullscreen" aria-label="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
-    <div id="pad">
-      <div class="shoulder left">
-        <button class="pbtn glass pill" data-key="Key2">L2</button>
-        <button class="pbtn glass pill" data-key="Key1">L1</button>
-      </div>
-      <div class="shoulder right">
-        <button class="pbtn glass pill" data-key="Key9">R2</button>
-        <button class="pbtn glass pill" data-key="Key8">R1</button>
-      </div>
-      <div class="dpad glass" id="dpad"><i></i></div>
-      <div class="stick glass" id="stick-l" data-up="KeyT" data-down="KeyG" data-left="KeyF" data-right="KeyH"><i></i></div>
-      <div class="stick glass small" id="stick-r" data-up="KeyI" data-down="KeyK" data-left="KeyJ" data-right="KeyL"><i></i></div>
-      <div class="face">
-        <button class="fbtn glass tri" data-key="KeyS" aria-label="Dreieck"><svg viewBox="0 0 24 24"><path d="M12 5 20 19H4z"/></svg></button>
-        <button class="fbtn glass sq" data-key="KeyA" aria-label="Quadrat"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></svg></button>
-        <button class="fbtn glass cir" data-key="KeyX" aria-label="Kreis"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg></button>
-        <button class="fbtn glass crs" data-key="KeyZ" aria-label="Kreuz"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-      </div>
-      <div class="mid">
-        <button class="pbtn glass pill" data-key="Backspace">Select</button>
-        <button class="pbtn glass pill" data-key="Enter">Start</button>
-      </div>
-    </div>
+    <div id="pad"></div>
   </div>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text"></p></div>
 </div>
+
+<div id="menu-root"></div>
+<div id="ctx-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+<div id="dlg-root"></div>
+
+<input id="file-add" type="file" multiple hidden>
+<input id="file-cover" type="file" accept="image/*" hidden>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>

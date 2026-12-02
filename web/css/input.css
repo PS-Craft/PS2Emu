@@ -1,0 +1,98 @@
+/* Bildschirm-Controller und Layout-Editor (Praefix .ps2-pad / .pad-). Wird von InputManager in den uebergebenen Root gebaut. */
+.ps2-pad {
+  --pad-sat: env(safe-area-inset-top, 0px); --pad-sar: env(safe-area-inset-right, 0px);
+  --pad-sab: env(safe-area-inset-bottom, 0px); --pad-sal: env(safe-area-inset-left, 0px);
+  --pad-opacity: .85;
+  --pad-glass: rgba(255,255,255,.22); --pad-line: rgba(255,255,255,.38); --pad-glyph: #fff; --pad-on: rgba(255,255,255,.5);
+  --pad-tint: #0a84ff; --pad-bar: rgba(246,246,246,.82); --pad-label: #000; --pad-label2: rgba(60,60,67,.76); --pad-fill: rgba(120,120,128,.16);
+  position: absolute; inset: 0; pointer-events: none; z-index: 5;
+  font: 600 15px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ps2-pad { --pad-bar: rgba(44,44,46,.82); --pad-label: #fff; --pad-label2: rgba(235,235,245,.6); --pad-fill: rgba(120,120,128,.32); }
+}
+:root[data-theme="dark"] .ps2-pad { --pad-bar: rgba(44,44,46,.82); --pad-label: #fff; --pad-label2: rgba(235,235,245,.6); --pad-fill: rgba(120,120,128,.32); }
+
+.ps2-pad[data-touch="off"] .ctl { display: none; }
+.ps2-pad .pad-safe { position: absolute; left: var(--pad-sal); right: var(--pad-sar); top: var(--pad-sat); bottom: var(--pad-sab); visibility: hidden; pointer-events: none; }
+.ps2-pad .pad-haptic { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+
+/* Positionierung: x/y = Bruchteil der Safe-Area, s = Groessenfaktor */
+.ps2-pad .ctl {
+  --w: 58px; --h: 58px; --x: .5; --y: .5; --s: 1;
+  position: absolute; box-sizing: border-box; margin: 0; padding: 0;
+  left: calc(var(--pad-sal) + (100% - var(--pad-sal) - var(--pad-sar)) * var(--x));
+  top: calc(var(--pad-sat) + (100% - var(--pad-sat) - var(--pad-sab)) * var(--y));
+  width: calc(var(--w) * var(--s)); height: calc(var(--h) * var(--s));
+  transform: translate(-50%, -50%);
+  pointer-events: auto; touch-action: none; opacity: var(--pad-opacity);
+  color: var(--pad-glyph); border: .5px solid var(--pad-line); background: var(--pad-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
+  -webkit-tap-highlight-color: transparent; outline: none; cursor: pointer;
+  font: inherit; transition: background .12s, opacity .2s;
+}
+.ps2-pad .ctl[hidden] { display: none; }
+.ps2-pad .ctl:focus-visible { outline: 3px solid var(--pad-tint); outline-offset: 2px; }
+.ps2-pad .ctl.on, .ps2-pad .ctl .arm.on { background: var(--pad-on); }
+
+/* Aktionstasten */
+.ps2-pad .face { border-radius: 50%; display: grid; place-items: center; }
+.ps2-pad .face svg { width: 46%; height: 46%; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ps2-pad .tri { color: #30d158; } .ps2-pad .sq { color: #ff375f; } .ps2-pad .cir { color: #ff453a; } .ps2-pad .crs { color: #0a84ff; }
+/* Schultertasten / kleine Tasten */
+.ps2-pad .pill { --w: 72px; --h: 44px; border-radius: 22px; display: grid; place-items: center; }
+.ps2-pad .pill.small { --w: 64px; --h: 34px; border-radius: 17px; font-size: 13px; }
+.ps2-pad .menu { --w: 44px; --h: 44px; border-radius: 50%; display: grid; place-items: center; }
+.ps2-pad .menu svg { width: 24px; height: 24px; fill: currentColor; }
+
+/* Sticks */
+.ps2-pad .stick { --w: 124px; --h: 124px; border-radius: 50%; }
+.ps2-pad .stick i {
+  position: absolute; left: 50%; top: 50%; width: 42%; height: 42%; margin: -21% 0 0 -21%; border-radius: 50%;
+  background: rgba(255,255,255,.6); box-shadow: 0 2px 8px rgba(0,0,0,.35); pointer-events: none; transition: background .12s;
+}
+.ps2-pad .stick.on i { background: rgba(255,255,255,.85); }
+.ps2-pad .stick.on { background: var(--pad-glass); }
+
+/* Steuerkreuz */
+.ps2-pad .dpad { --w: 132px; --h: 132px; border-radius: 50%; }
+.ps2-pad .dpad .arm { position: absolute; width: 38%; height: 38%; display: grid; place-items: center; border-radius: 12px; pointer-events: none; transition: background .12s; }
+.ps2-pad .dpad .arm svg { width: 70%; height: 70%; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.ps2-pad .dpad .up { left: 31%; top: 6%; } .ps2-pad .dpad .down { left: 31%; bottom: 6%; transform: rotate(180deg); }
+.ps2-pad .dpad .left { left: 6%; top: 31%; transform: rotate(-90deg); } .ps2-pad .dpad .right { right: 6%; top: 31%; transform: rotate(90deg); }
+.ps2-pad .dpad.on { background: var(--pad-glass); }
+
+/* Editor */
+.ps2-pad.editing { pointer-events: auto; background: rgba(0,0,0,.35); }
+.ps2-pad.editing .ctl { opacity: 1; cursor: grab; }
+.ps2-pad .ctl.ghost { opacity: .35; border-style: dashed; }
+.ps2-pad .ctl.selected { outline: 2.5px solid var(--pad-tint); outline-offset: 3px; }
+.ps2-pad .pad-editbar {
+  position: absolute; left: 50%; top: calc(var(--pad-sat) + 10px); transform: translateX(-50%); width: min(420px, calc(100% - var(--pad-sal) - var(--pad-sar) - 24px));
+  box-sizing: border-box; padding: 12px 14px; border-radius: 20px; background: var(--pad-bar); color: var(--pad-label); pointer-events: auto;
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow: 0 8px 30px rgba(0,0,0,.3); display: flex; flex-direction: column; gap: 8px; z-index: 2; touch-action: manipulation;
+}
+.ps2-pad .pad-editbar[hidden] { display: none; }
+.ps2-pad .eb-title { font: 600 17px/1.2 inherit; text-align: center; }
+.ps2-pad .eb-hint { font: 400 13px/1.3 inherit; text-align: center; color: var(--pad-label2); }
+.ps2-pad .eb-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 44px; }
+.ps2-pad .eb-sel { font: 400 15px/1.2 inherit; color: var(--pad-label2); min-width: 90px; }
+.ps2-pad .eb-size { display: flex; align-items: center; gap: 10px; flex: 1; font: 400 15px/1 inherit; }
+.ps2-pad .eb-size input { flex: 1; min-height: 44px; accent-color: var(--pad-tint); }
+.ps2-pad .eb-actions { gap: 8px; }
+.ps2-pad .eb-actions button {
+  flex: 1; min-height: 44px; border: 0; border-radius: 12px; background: var(--pad-fill); color: var(--pad-tint);
+  font: 400 17px/1 inherit; cursor: pointer; padding: 0 10px;
+}
+.ps2-pad .eb-actions button:disabled { opacity: .4; cursor: default; }
+.ps2-pad .eb-actions .eb-done { background: var(--pad-tint); color: #fff; font-weight: 600; }
+.ps2-pad .eb-actions button:focus-visible, .ps2-pad .eb-size input:focus-visible { outline: 3px solid var(--pad-tint); outline-offset: 2px; }
+.ps2-pad .eb-actions button:active { filter: brightness(.9); }
+
+@media (max-height: 430px) {
+  .ps2-pad .pad-editbar { top: 6px; padding: 8px 12px; gap: 4px; }
+  .ps2-pad .eb-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ps2-pad .ctl, .ps2-pad .arm, .ps2-pad .stick i { transition: none; } }

@@ -1,0 +1,17 @@
+.rp-back{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:rgba(0,0,0,.4);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.rp-sheet{width:min(560px,100%);max-height:100%;overflow:auto;border-radius:20px;padding:20px;background:var(--card,#1c1c1e);color:var(--label,#fff);box-shadow:0 20px 60px rgba(0,0,0,.45)}
+.rp-h{margin:0 0 6px;font:700 22px/1.2 -apple-system,system-ui,sans-serif}
+.rp-p{margin:0 0 14px;font-size:15px;color:var(--label2,rgba(235,235,245,.6))}
+.rp-note{width:100%;resize:none;border:0;border-radius:12px;padding:12px;font:17px/1.3 -apple-system,system-ui,sans-serif;background:var(--fill,rgba(120,120,128,.24));color:inherit;margin-bottom:12px;-webkit-user-select:text;user-select:text}
+.rp-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding:4px 2px}
+.rp-row-t{display:block}.rp-row-s{display:block;font-size:13px;color:var(--label2,rgba(235,235,245,.6))}
+.rp-row input{width:22px;height:22px;accent-color:var(--blue,#0a84ff)}
+.rp-pre{margin:0 0 10px;max-height:28vh;overflow:auto;border-radius:12px;padding:10px;font:12px/1.35 ui-monospace,"SF Mono",Menlo,monospace;background:var(--fill,rgba(120,120,128,.24));white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text}
+.rp-warn{margin:0 0 10px;font-size:13px;color:var(--label2,rgba(235,235,245,.6))}
+.rp-btns{display:flex;flex-direction:column;gap:8px}
+.rp-btn{min-height:50px;border:0;border-radius:14px;font:600 17px -apple-system,system-ui,sans-serif;color:var(--blue,#0a84ff);background:var(--fill,rgba(120,120,128,.24));padding:0 16px}
+.rp-btn.primary{background:var(--blue,#0a84ff);color:#fff}
+.rp-btn:active{opacity:.7}.rp-btn:focus-visible,.rp-note:focus-visible{outline:3px solid var(--blue,#0a84ff);outline-offset:2px}
+.rp-toast{position:fixed;z-index:1101;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 12px);width:min(420px,calc(100% - 24px));padding:14px 16px;border-radius:18px;color:#fff;background:rgba(44,44,46,.82);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.rp-toast-t{font:600 17px -apple-system,system-ui,sans-serif}.rp-toast-s{margin:2px 0 10px;font-size:14px;opacity:.75}
+.rp-toast-b{display:flex;gap:8px}.rp-toast-b .rp-btn{flex:1;min-height:44px}
