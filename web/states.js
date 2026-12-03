@@ -159,7 +159,7 @@ export class StateManager {
       try { ok = await this._stateOp(true, path); } catch (e) { console.warn('saveState failed', e); }
       if (!ok) { this._rm(path); if (onCaptured) onCaptured(); return false; }
       try {
-        const bytes = new Uint8Array(this.mod.FS.readFile(path));
+        const bytes = this.mod.FS.readFile(path);
         this._rm(path);
         if (onCaptured) onCaptured(); // Core wieder freigeben, bevor die (langsame) IDB-Schreibung laeuft
         if (!bytes.length) return false;

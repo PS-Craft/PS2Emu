@@ -8,6 +8,8 @@ SRC=${PLAY_SRC:-$ROOT/../Play-}
 cd "$SRC"
 # Neue Emscripten-Versionen akzeptieren dieses Flag nicht mehr
 sed -i '/USE_ES6_IMPORT_META/d' Source/ui_js/CMakeLists.txt
+# Native Wasm-Exceptions statt JS-invoke_-Wrapper (schneller, kleiner)
+sed -i "s/-fexceptions/-fwasm-exceptions/" "$SRC/deps/Dependencies/cmake-modules/Header.cmake" "$SRC/deps/CodeGen/CMakeLists.txt"
 # (core.patch basiert auf dem Stand NACH diesem sed)
 # Eigene Erweiterungen (Pause/Reset/Savestates/Speed/Aufloesung/Aspect/Mute/Analog+Buttons, /persist-Basispfad,
 # IDBFS-Export) einspielen - idempotent: bereits angewendet -> ueberspringen.
