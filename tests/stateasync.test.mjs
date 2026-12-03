@@ -26,9 +26,11 @@ const r = await pg.evaluate(async () => {
   out.saveResult = r0; out.saveSize = mod.FS.stat("/states/a.p2s").size; out.pollAfter = mod.stateOpPoll();
   out.beginLoad = mod.stateOpBegin(false, "/states/a.p2s"); while((r0 = mod.stateOpPoll()) === -1) await new Promise(r => setTimeout(r, 8)); out.loadResult = r0;
   out.badLoad = (mod.stateOpBegin(false, "/states/nope.p2s"), await (async () => { let x; while((x = mod.stateOpPoll()) === -1) await new Promise(r => setTimeout(r, 8)); return x; })());
+  mod.pause(); await new Promise(r => setTimeout(r, 300)); out.hang = JSON.parse(mod.getHangInfo()); mod.resume();
   clearInterval(iv); out.ticks = ticks; out.running = !mod.isPaused(); return out; });
 console.log(JSON.stringify(r));
 assert(r.pcInLoop, "EE-PC liegt in der Schleife"); assert(r.beginSave === true && r.beginWhilePending === false, "zweite Op wird abgelehnt");
 assert.equal(r.saveResult, 1); assert(r.saveSize > 1000); assert.equal(r.pollAfter, -2); assert.equal(r.loadResult, 1); assert.equal(r.badLoad, 0);
+assert(r.hang.ee.threads.length > 0 && Array.isArray(r.hang.ee.semWait) && r.hang.iop && r.hang.iop.cdvd && typeof r.hang.iop.cdvd.cmd === "number", "getHangInfo: " + JSON.stringify(r.hang).slice(0, 300));
 assert(r.ticks >= 3, "Main-Thread tickt waehrend der Op: " + r.ticks); assert(r.running); assert.deepEqual(errs, []);
 await br.close(); srv.close(); console.log("stateasync OK");
