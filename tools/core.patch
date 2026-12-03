@@ -1,5 +1,5 @@
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..d38ebb5 100644
+index 5c8ded9..8760960 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -47,7 +47,7 @@ index 5c8ded9..d38ebb5 100644
 +		uint32 pc0 = 0;
 +		if(watching)
 +		{
-+			quota = std::min(quota, 16);
++			quota = std::min(quota, 4);
 +			pc0 = m_ee->m_EE.m_State.nPC;
 +		}
 +		int executed = m_ee->ExecuteCpu(quota);
@@ -93,10 +93,10 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..8a5ae7a 100644
+index 857855c..de286b5 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
-@@ -249,6 +249,10 @@ void CPS2OS::Initialize(uint32 ramSize)
+@@ -249,6 +249,12 @@ void CPS2OS::Initialize(uint32 ramSize)
  {
  	m_elf = nullptr;
  	m_idleEvaluator.Reset();
@@ -104,10 +104,12 @@ index 857855c..8a5ae7a 100644
 +	m_crashJson.clear();
 +	m_sysRingPos = 0;
 +	m_evRingPos = 0;
++	m_lowJson.clear();
++	m_watchHits.clear();
  	m_ramSize = ramSize;
  
  	//Specially selected next thread id to make sure main thread id is 1.
-@@ -1282,6 +1286,7 @@ void CPS2OS::SemaReleaseSingleThread(uint32 semaId, bool cancelled)
+@@ -1282,6 +1288,7 @@ void CPS2OS::SemaReleaseSingleThread(uint32 semaId, bool cancelled)
  	uint32 returnValue = cancelled ? -1 : semaId;
  	auto context = reinterpret_cast<THREADCONTEXT*>(GetStructPtr(thread->contextPtr));
  	context->gpr[SC_RETURN].nD0 = static_cast<int32>(returnValue);
@@ -115,7 +117,7 @@ index 857855c..8a5ae7a 100644
  
  	sema->waitCount--;
  }
-@@ -2738,6 +2743,7 @@ void CPS2OS::sc_SignalSema()
+@@ -2738,6 +2745,7 @@ void CPS2OS::sc_SignalSema()
  		uint32 contextPtr = m_ee.m_State.nGPR[CMIPS::SP].nV0 - STACKRES;
  		auto context = GetStructPtr(contextPtr);
  		memset(context, 0, STACKRES);
@@ -123,7 +125,7 @@ index 857855c..8a5ae7a 100644
  	}
  
  	auto sema = m_semaphores[id];
-@@ -2793,7 +2799,9 @@ void CPS2OS::sc_WaitSema()
+@@ -2793,7 +2801,9 @@ void CPS2OS::sc_WaitSema()
  
  		UnlinkThread(m_currentThreadId);
  		SemaLinkThread(id, m_currentThreadId);
@@ -133,7 +135,7 @@ index 857855c..8a5ae7a 100644
  
  		return;
  	}
-@@ -3184,6 +3192,18 @@ void CPS2OS::HandleSyscall()
+@@ -3184,6 +3194,18 @@ void CPS2OS::HandleSyscall()
  
  	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
  
@@ -152,7 +154,7 @@ index 857855c..8a5ae7a 100644
  	if(func == SYSCALL_CUSTOM_RESCHEDULE)
  	{
  		//Reschedule
-@@ -3191,6 +3211,12 @@ void CPS2OS::HandleSyscall()
+@@ -3191,6 +3213,12 @@ void CPS2OS::HandleSyscall()
  	}
  	else if(func == SYSCALL_CUSTOM_EXITINTERRUPT)
  	{
@@ -165,7 +167,7 @@ index 857855c..8a5ae7a 100644
  		//Execute ERET
  		m_ee.m_State.nCOP0[CCOP_SCU::STATUS] &= ~(CMIPS::STATUS_EXL);
  		m_ee.m_State.nPC = m_ee.m_State.nGPR[CMIPS::A0].nV0;
-@@ -3856,3 +3882,187 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3856,3 +3884,225 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -226,7 +228,7 @@ index 857855c..8a5ae7a 100644
 +			r += buf;
 +		}
 +	}
-+	r += "],\"watch\":[";
++	r += "],\"low\":" + (m_lowJson.empty() ? std::string("null") : m_lowJson) + ",\"watch\":[";
 +	for(size_t i = 0; i < m_watchHits.size(); i++) r += (i ? "," : "") + m_watchHits[i];
 +	r += "],\"crash\":" + (m_crashJson.empty() ? std::string("null") : m_crashJson) + "}";
 +	return r;
@@ -235,6 +237,44 @@ index 857855c..8a5ae7a 100644
 +void CPS2OS::WatchTick(uint32 pc0)
 +{
 +	m_pcRing[m_pcRingPos++ & 15] = pc0;
++	{
++		auto& t = m_tickRing[m_tickPos++ & 31];
++		t[0] = pc0;
++		t[1] = m_ee.m_State.nGPR[CMIPS::RA].nV0;
++		t[2] = m_ee.m_State.nGPR[CMIPS::SP].nV0;
++		uint32 npc = m_ee.m_State.nPC;
++		if(m_lowJson.empty() && npc < 0x30000 && pc0 >= 0x30000 && pc0 < 0x20000000 && m_currentThreadId != m_idleThreadId)
++		{
++			//Sprung aus Spielcode in niedrigen Speicher: Verlauf, Code, Register, Stack einmalig festhalten
++			std::string r = "{\"tid\":" + std::to_string(static_cast<uint32>(m_currentThreadId)) + ",\"npc\":" + std::to_string(npc) + ",\"ticks\":[";
++			uint32 cnt = std::min<uint32>(m_tickPos, 32);
++			for(uint32 i = 0; i < cnt; i++)
++			{
++				auto& q = m_tickRing[(m_tickPos - cnt + i) & 31];
++				r += (i ? "," : "") + std::string("[") + std::to_string(q[0]) + "," + std::to_string(q[1]) + "," + std::to_string(q[2]) + "]";
++			}
++			r += "],\"code\":[";
++			for(uint32 i = 0; i < 12 && i < cnt; i++)
++			{
++				uint32 a = m_tickRing[(m_tickPos - 1 - i) & 31][0] & 0x1FFFFFFF;
++				r += (i ? ",[" : "[") + std::to_string(a);
++				for(uint32 k = 0; k < 20; k++) r += "," + std::to_string((a + k * 4 + 4) <= m_ramSize ? *reinterpret_cast<uint32*>(m_ram + a + k * 4) : 0u);
++				r += "]";
++			}
++			r += "],\"regs\":[";
++			for(int i = 0; i < 32; i++) r += (i ? "," : "") + std::to_string(m_ee.m_State.nGPR[i].nV0);
++			r += "],\"stack\":[";
++			uint32 sp = m_ee.m_State.nGPR[CMIPS::SP].nV0;
++			if(sp >= 0x40 && sp < m_ramSize - 0x400)
++			{
++				uint32 base = sp - 0x40;
++				r += std::to_string(base);
++				for(uint32 i = 0; i < 160; i++) r += "," + std::to_string(*reinterpret_cast<uint32*>(m_ram + base + i * 4));
++			}
++			r += "]}";
++			m_lowJson = r;
++		}
++	}
 +	if(m_watchLen == 0 || m_watchLen > 64 || m_watchAddr + m_watchLen > m_ramSize) return;
 +	const uint32* p = reinterpret_cast<const uint32*>(m_ram + m_watchAddr);
 +	uint32 words = m_watchLen / 4;
@@ -354,10 +394,10 @@ index 857855c..8a5ae7a 100644
 +	return r;
 +}
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..ab0fdb4 100644
+index 8dab342..81c5876 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -22,6 +22,25 @@ class CIopBios;
+@@ -22,6 +22,28 @@ class CIopBios;
  class CPS2OS : public CBiosDebugInfoProvider
  {
  public:
@@ -374,6 +414,9 @@ index 8dab342..ab0fdb4 100644
 +	uint32 m_pcRingPos = 0;
 +	uint32 m_watchPrev[16] = {};
 +	std::vector<std::string> m_watchHits;
++	uint32 m_tickRing[32][3] = {};
++	uint32 m_tickPos = 0;
++	std::string m_lowJson;
 +	void WatchTick(uint32 pc0);
 +	bool WatchActive() const { return m_watchLen != 0; }
 +	void EvLog(uint32 kind, uint32 a, uint32 b, uint32 c) { auto& e = m_evRing[m_evRingPos++ % 48]; e[0] = kind; e[1] = a; e[2] = b; e[3] = c; }

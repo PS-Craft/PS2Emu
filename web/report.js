@@ -49,7 +49,13 @@ export function summarizeHang(h){
     "  Regs: " + w.regs.map((v, i) => `${rn[i]}=${hex8(v)}`).join(" "),
     ...(w.sys && w.sys.length ? ["  Syscalls: " + w.sys.map(e => `${EE_SYS[e[0]] || "0x" + hex8(e[0])}(${hex8(e[1])})t${e[2]}@${hex8(e[3])} sp${hex8(e[4])}`).join(" ")] : []),
     ...(w.code || []).slice(-4).map((c2, i) => `  Code @${hex8(w.pcs[w.pcs.length - 4 + i])}: ${c2.map(hex8).join(" ")}`)] : [];
-  return [...crash, ...watch, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+  const lo = h.ee && h.ee.low;
+  const low = lo ? [`SPRUNG AUS SPIELCODE nach 0x${hex8(lo.npc)} (Thread ${lo.tid}); letzte Ticks (pc ra sp):`,
+    "  " + lo.ticks.slice(-14).map(t => `${hex8(t[0])}/${hex8(t[1])}/${hex8(t[2])}`).join(" "),
+    "  Regs: " + lo.regs.map((v, i) => `${rn[i]}=${hex8(v)}`).join(" "),
+    ...lo.code.slice(0, 5).map(c2 => `  Code @${hex8(c2[0])}: ${c2.slice(1).map(hex8).join(" ")}`),
+    ...(lo.stack && lo.stack.length ? [`  Stack @${hex8(lo.stack[0])}: ${lo.stack.slice(1, 49).map(hex8).join(" ")}`] : [])] : [];
+  return [...low, ...crash, ...watch, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */
@@ -80,7 +86,7 @@ export function buildReport(p){
     head.push(`**EE-PC (letzte ${dbg.length} s):** ${eeSet.size} verschiedene${eeSet.size <= 2 ? " – möglicher Hänger bei " + [...eeSet].map(hex).join(", ") : ""}`, `**IOP-PC:** ${iopSet.size} verschiedene${iopSet.size <= 2 ? " – " + [...iopSet].map(hex).join(", ") : ""}, Vblanks +${vb}`);
   }
   const hang = summarizeHang(x.hang);
-  if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 3600), "```");
+  if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 4200), "```");
   if(p.note) head.push("", "**Beschreibung:**", p.note.slice(0, 500));
   const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null, debug: dbg.length ? dbg : null }) + "\n```";
   const raw = x.hang ? "\n**Roh-Daten (Kern):**\n```json\n" + JSON.stringify(x.hang) + "\n```" : "";
