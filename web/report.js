@@ -36,7 +36,13 @@ export function summarizeHang(h){
   const regs = h.ee && h.ee.regs && h.ee.regs.length === 32 ? ["EE Register (aktueller Thread):", "  " + ["zr","at","v0","v1","a0","a1","a2","a3","t0","t1","t2","t3","t4","t5","t6","t7","s0","s1","s2","s3","s4","s5","s6","s7","t8","t9","k0","k1","gp","sp","fp","ra"].map((n, i) => `${n}=${hex8(h.ee.regs[i])}`).join(" ")] : [];
   const stack = h.ee && h.ee.stack && h.ee.stack.length ? ["EE Stack ab sp: " + h.ee.stack.map(hex8).join(" ")] : [];
   const cd = h.iop && h.iop.cdvd ? [`CDVD: Befehl ${h.iop.cdvd.cmd} (0 keiner, 1 Lesen, 2 Suchen), Rest ${h.iop.cdvd.delay}, Status ${h.iop.cdvd.status}, Stream-Pos ${h.iop.cdvd.streamPos}`] : [];
-  return [...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+  const c = h.ee && h.ee.crash, rn = ["zr","at","v0","v1","a0","a1","a2","a3","t0","t1","t2","t3","t4","t5","t6","t7","s0","s1","s2","s3","s4","s5","s6","s7","t8","t9","k0","k1","gp","sp","fp","ra"];
+  const crash = c ? [`ABSTURZ-Momentaufnahme: Rücksprung nach 0x${hex8(c.pc)} (Thread ${c.tid})`,
+    ...(c.regs && c.regs.length === 32 ? ["  " + rn.map((n, i) => `${n}=${hex8(c.regs[i])}`).join(" ")] : []),
+    ...(c.stack && c.stack.length ? ["  Stack: " + c.stack.map(hex8).join(" ")] : []),
+    ...(c.code && c.code.length ? ["  Code: " + c.code.map(hex8).join(" ")] : []),
+    ...(c.sys && c.sys.length ? ["  Letzte Systemaufrufe davor: " + c.sys.slice(-16).map(e => `${EE_SYS[e[0]] || "0x" + hex8(e[0])}(${hex8(e[1])})t${e[2]}@${hex8(e[3])}`).join(" ")] : [])] : [];
+  return [...crash, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */
