@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { createAutoRes } from "../web/autores.js";
+const a = createAutoRes({ graceSeconds: 2, needSeconds: 3 });
+const seq = []; for(let i = 0; i < 12; i++) seq.push(a.tick(10, 4));
+assert.deepEqual(seq.filter(Boolean), [2, 2, 2], "senkt 4→2 nach Schonfrist, danach alle 3 s erneut");
+const b = createAutoRes({ graceSeconds: 0, needSeconds: 3 });
+assert.equal([1, 2, 3].map(() => b.tick(10, 2)).pop(), 1, "2→1");
+assert.equal([1, 2, 3, 4, 5].map(() => b.tick(10, 1)).filter(Boolean).length, 0, "bei 1× nie");
+const c = createAutoRes({ graceSeconds: 0, needSeconds: 3 });
+c.tick(10, 3); c.tick(40, 3); c.tick(10, 3); assert.equal(c.tick(10, 3), null, "Unterbrechung setzt zurück");
+const d = createAutoRes({ graceSeconds: 0, needSeconds: 2 });
+assert.equal(d.tick(0, 3), null); assert.equal(d.tick(0, 3), null); assert.equal(d.tick(0, 3), null, "0 fps (Stillstand) zählt nicht");
+const e = createAutoRes({ graceSeconds: 0, needSeconds: 1 }); e.disable(); assert.equal(e.tick(5, 4), null, "deaktiviert");
+console.log("autores OK");

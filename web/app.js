@@ -1,5 +1,6 @@
 // App-Integration: Bibliothek, Start eines Spiels, Autosave, Pausenmenü, Einstellungen, Diagnose.
 // Schwere Module (Kern, Eingabe, Menü, Zustände) werden erst nach dem ersten Paint geladen.
+import { createAutoRes } from "./autores.js";
 import * as i18n from "./i18n.js";
 import { Diagnostics } from "./diag.js";
 import { openReportSheet, attachAutoPrompt } from "./report.js";
@@ -126,6 +127,8 @@ let mod = null, coreError = null, swVersion = null;
 let states = null, input = null, menu = null, ui = null;
 let current = null, playing = false, pendingUpdate = false;
 const fpsHist = [];
+const autoRes = createAutoRes();
+let autoStep = false;
 const isIosSafari = /iP(ad|hone|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = !!navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 
@@ -479,6 +482,7 @@ async function ensureInputMenu(){
   if(!input) input = new i.InputManager({ mod, canvas, root: $("pad"), onMenu: () => menu && menu.toggle(current && current.id) });
   if(!menu){
     menu = new m.PauseMenu({ root: $("menu-root"), mod, states, library: lib, input, i18n, onReport: () => openReport("Manuell (Pausenmenü)") });
+    { const orig = menu._set.bind(menu); menu._set = (k, v) => { if(k === "resolution" && !autoStep) autoRes.disable(); return orig(k, v); }; }
     menu.addEventListener("quit", quitGame);
   }
 }
@@ -512,12 +516,10 @@ async function launch(id){
     await ensureInputMenu();
     wakeLock(true);
     const elf = extOf(e.fileName) === "elf";
-    diag.markBoot(e.serial || (elf ? "elf" : "disc"));
+    diag.markBoot(e.serial || (elf ? "elf" : "disc")); autoRes.reset();
     diag.log("app", `start ${elf ? "elf" : "disc"} size=${e.size} canvas=${canvas.width}x${canvas.height} dpr=${devicePixelRatio}`);
     if(elf){ mod.FS.writeFile("/work/game.elf", new Uint8Array(await file.arrayBuffer())); mod.bootElf("/work/game.elf"); }
     else { mod.discImageDevice.setFile(file); mod.bootDiscImage("/work/" + e.fileName.replace(/[^\w.\-]/g, "_")); }
-    // Diagnose (GTA SA Freeze): Stack-Bereich des abstuerzenden Frames ueberwachen
-    try { if(e.serial === "SLUS_209.46" && mod.setWatch) mod.setWatch(0x1ffe6b0, 0x20); } catch(_){}
     lib.touch(id).catch(() => {});
     await menu.applySettings(id);
     canvas.focus();
@@ -576,6 +578,10 @@ setInterval(() => {
   if(paused){ diag.zeroSince = 0; return; }
   $("fps").textContent = t("app.fps", { n: f }); fpsHist.push(f); if(fpsHist.length > 120) fpsHist.shift();
   diag.tick(f, mod.discImageDevice && mod.discImageDevice.stats);
+  try {
+    const cur = menu && menu.cur ? menu.cur.resolution || 1 : 1, nr = autoRes.tick(f, cur);
+    if(nr && menu){ autoStep = true; try { menu._set("resolution", nr); } finally { autoStep = false; } diag.log("app", `auto-res ${cur}→${nr} (fps ${f})`); toast(t("app.autoRes", { n: nr })); }
+  } catch {}
   try { if(mod.getDebugInfo){ dbgHist.push(JSON.parse(mod.getDebugInfo())); if(dbgHist.length > 30) dbgHist.shift(); idleWatch(); } } catch {}
 }, 1000);
 setInterval(() => { if(playing && !document.hidden) crumb("playing"); }, 5000);
