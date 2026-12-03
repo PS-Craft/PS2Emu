@@ -75,10 +75,26 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..db42f28 100644
+index 857855c..b609ce8 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
-@@ -3856,3 +3856,34 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3184,6 +3184,15 @@ void CPS2OS::HandleSyscall()
+ 
+ 	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
+ 
++	{
++		//Diagnose: Ringpuffer der letzten Systemaufrufe (func, a0, Thread, EPC)
++		auto& e = m_sysRing[m_sysRingPos++ & 63];
++		e[0] = func;
++		e[1] = m_ee.m_State.nGPR[CMIPS::A0].nV0;
++		e[2] = static_cast<uint32>(m_currentThreadId);
++		e[3] = searchAddress;
++	}
++
+ 	if(func == SYSCALL_CUSTOM_RESCHEDULE)
+ 	{
+ 		//Reschedule
+@@ -3856,3 +3865,63 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -110,18 +126,49 @@ index 857855c..db42f28 100644
 +		r += buf;
 +		first = false;
 +	}
++	r += "],\"regs\":[";
++	for(int i = 0; i < 32; i++)
++	{
++		r += (i ? "," : "") + std::to_string(m_ee.m_State.nGPR[i].nV0);
++	}
++	r += "],\"stack\":[";
++	{
++		uint32 sp = m_ee.m_State.nGPR[CMIPS::SP].nV0;
++		bool firstWord = true;
++		if(sp < m_ramSize && (sp & 3) == 0)
++		{
++			for(uint32 i = 0; i < 24 && (sp + i * 4 + 4) <= m_ramSize; i++)
++			{
++				r += (firstWord ? "" : ",") + std::to_string(*reinterpret_cast<uint32*>(m_ram + sp + i * 4));
++				firstWord = false;
++			}
++		}
++	}
++	r += "],\"sys\":[";
++	{
++		uint32 n = std::min<uint32>(m_sysRingPos, 40);
++		for(uint32 i = 0; i < n; i++)
++		{
++			auto& e = m_sysRing[(m_sysRingPos - n + i) & 63];
++			char buf[80];
++			snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
++			r += buf;
++		}
++	}
 +	r += "]}";
 +	return r;
 +}
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..7ff0a42 100644
+index 8dab342..cfa67d4 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -22,6 +22,7 @@ class CIopBios;
+@@ -22,6 +22,9 @@ class CIopBios;
  class CPS2OS : public CBiosDebugInfoProvider
  {
  public:
 +	std::string DumpStateJson() const;
++	uint32 m_sysRing[64][4] = {};
++	uint32 m_sysRingPos = 0;
  	typedef std::vector<std::string> ArgumentList;
  
  	typedef Framework::CSignal<void(const char*, const ArgumentList&)> RequestLoadExecutableEvent;

@@ -2,7 +2,7 @@
 // Es gibt keinen Server und keine heimliche Übertragung: Die Person sieht den genauen Inhalt, entscheidet selbst
 // und sendet über github.com. Der Spielname ist standardmäßig ausgeblendet.
 export const REPO_FALLBACK = "PS-Craft/PS2Emu";
-const MAX_URL = 7000;            // sichere Obergrenze für die Issue-URL
+const MAX_URL = 7600;            // sichere Obergrenze für die Issue-URL
 const TITLE_PREFIX = "[Bericht]";
 
 export function repoSlug(loc = globalThis.location){
@@ -13,19 +13,30 @@ export function repoSlug(loc = globalThis.location){
   return REPO_FALLBACK;
 }
 
+const EE_SYS = {"2":"GsSetCrt","4":"Exit","6":"LoadExecPS2","7":"ExecPS2","13":"SetVTLBRefillHandler","14":"SetVCommonHandler","16":"AddIntcHandler","17":"RemoveIntcHandler","18":"AddDmacHandler","19":"RemoveDmacHandler","20":"EnableIntc","21":"DisableIntc","22":"EnableDmac","23":"DisableDmac","24":"SetAlarm","26":"EnableIntc","27":"DisableIntc","28":"EnableDmac","29":"DisableDmac","30":"SetAlarm","31":"ReleaseAlarm","32":"CreateThread","33":"DeleteThread","34":"StartThread","35":"ExitThread","36":"ExitDeleteThread","37":"TerminateThread","41":"ChangeThreadPriority","42":"ChangeThreadPriority","43":"RotateThreadReadyQueue","45":"ReleaseWaitThread","46":"ReleaseWaitThread","47":"GetThreadId","48":"ReferThreadStatus","49":"ReferThreadStatus","50":"SleepThread","51":"WakeupThread","52":"WakeupThread","53":"CancelWakeupThread","54":"CancelWakeupThread","55":"SuspendThread","56":"SuspendThread","57":"ResumeThread","58":"ResumeThread","60":"SetupThread","61":"SetupHeap","62":"EndOfHeap","64":"CreateSema","65":"DeleteSema","66":"SignalSema","67":"SignalSema","68":"WaitSema","69":"PollSema","70":"PollSema","71":"ReferSemaStatus","72":"ReferSemaStatus","75":"GetOsdConfigParam","99":"GetCop0","100":"FlushCache","104":"FlushCache","112":"GsGetIMR","113":"GsPutIMR","115":"SetVSyncFlag","116":"SetSyscall","118":"SifDmaStat","119":"SifSetDma","120":"SifSetDChain","121":"SifSetReg","122":"SifGetReg","124":"Deci2Call","126":"MachineType","127":"GetMemorySize"}; // Systemaufruf-Nummer -> Name (aus Play!s Syscall-Tabelle)
 const EE_ST = { 1: "läuft", 2: "schläft", 3: "wartet Sema", 4: "suspendiert", 5: "susp+wartet", 6: "susp+schläft", 7: "zombie" };
 const IOP_ST = { 1: "dormant", 2: "läuft", 3: "schläft", 4: "wartet Sema", 5: "wartet Event", 6: "wartet Msgbox", 7: "wartet Fpl", 8: "wartet VBlank-Start", 9: "wartet VBlank-Ende", 10: "wartet CdSync" };
+/** Threads im gleichen Zustand und am gleichen PC (z. B. schlafende IOP-Threads) werden zu einer Zeile zusammengefasst. */
+function collapse(threads, names){
+  const hex = n => "0x" + (n >>> 0).toString(16), groups = new Map();
+  for(const t of threads){ const k = [t[1], t[3], t[4], t[5]].join(); (groups.get(k) || groups.set(k, []).get(k)).push(t); }
+  return [...groups.values()].map(g => { const t = g[0]; const id = g.length > 1 ? `t${g.map(x => x[0]).join(",t")}` : `t${t[0]}`; return `  ${id} ${names[t[1]] || t[1]}${t[5] && t[5] !== 4294967295 ? " #" + t[5] : ""} prio ${g.map(x => x[2]).join("/")} pc ${hex(t[3])} ra ${hex(t[4])}`; });
+}
 /** Fasst den Kern-Dump (getHangInfo) kompakt zusammen: nur Threads, die nicht dormant/zombie sind. */
 export function summarizeHang(h){
   if(!h) return null;
   const hex = n => "0x" + (n >>> 0).toString(16);
   const fmt = (side, d, names, dormant) => !d ? [] : [
     `${side} (aktiv: Thread ${d.cur}):`,
-    ...d.threads.filter(t => !dormant.includes(t[1])).map(t => `  t${t[0]} ${names[t[1]] || t[1]}${t[5] ? " #" + t[5] : ""} prio ${t[2]} pc ${hex(t[3])} ra ${hex(t[4])}`),
+    ...collapse(d.threads.filter(t => !dormant.includes(t[1])), names).map(t => t),
     ...(d.semWait.length ? ["  Semaphoren mit Wartenden (id, count, wartend): " + d.semWait.map(x => `(${x.join(",")})`).join(" ")] : []),
   ];
+  const hex8 = n => (n >>> 0).toString(16);
+  const sys = h.ee && h.ee.sys && h.ee.sys.length ? ["EE letzte Systemaufrufe (alt → neu; Name a0 Thread @epc):", ...h.ee.sys.slice(-24).map(e => `  ${EE_SYS[e[0]] || "sys 0x" + hex8(e[0])} a0=${hex8(e[1])} t${e[2]} @${hex8(e[3])}`)] : [];
+  const regs = h.ee && h.ee.regs && h.ee.regs.length === 32 ? ["EE Register (aktueller Thread):", "  " + ["zr","at","v0","v1","a0","a1","a2","a3","t0","t1","t2","t3","t4","t5","t6","t7","s0","s1","s2","s3","s4","s5","s6","s7","t8","t9","k0","k1","gp","sp","fp","ra"].map((n, i) => `${n}=${hex8(h.ee.regs[i])}`).join(" ")] : [];
+  const stack = h.ee && h.ee.stack && h.ee.stack.length ? ["EE Stack ab sp: " + h.ee.stack.map(hex8).join(" ")] : [];
   const cd = h.iop && h.iop.cdvd ? [`CDVD: Befehl ${h.iop.cdvd.cmd} (0 keiner, 1 Lesen, 2 Suchen), Rest ${h.iop.cdvd.delay}, Status ${h.iop.cdvd.status}, Stream-Pos ${h.iop.cdvd.streamPos}`] : [];
-  return [...fmt("EE", h.ee, EE_ST, [7]), ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+  return [...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */
@@ -56,7 +67,7 @@ export function buildReport(p){
     head.push(`**EE-PC (letzte ${dbg.length} s):** ${eeSet.size} verschiedene${eeSet.size <= 2 ? " – möglicher Hänger bei " + [...eeSet].map(hex).join(", ") : ""}`, `**IOP-PC:** ${iopSet.size} verschiedene${iopSet.size <= 2 ? " – " + [...iopSet].map(hex).join(", ") : ""}, Vblanks +${vb}`);
   }
   const hang = summarizeHang(x.hang);
-  if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 1800), "```");
+  if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 3600), "```");
   if(p.note) head.push("", "**Beschreibung:**", p.note.slice(0, 500));
   const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null, debug: dbg.length ? dbg : null }) + "\n```";
   return { head: head.join("\n"), sys, lines };
