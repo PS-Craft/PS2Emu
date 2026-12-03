@@ -1,5 +1,5 @@
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..4a34a05 100644
+index 5c8ded9..d38ebb5 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -37,6 +37,24 @@ index 5c8ded9..4a34a05 100644
  CVirtualMachine::STATUS CPS2VM::GetStatus() const
  {
  	return m_nStatus;
+@@ -721,7 +733,16 @@ void CPS2VM::UpdateEe()
+ 
+ 	while(m_eeExecutionTicks > 0)
+ 	{
+-		int executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
++		int quota = m_singleStepEe ? 1 : m_eeExecutionTicks;
++		bool watching = m_ee->m_os->WatchActive();
++		uint32 pc0 = 0;
++		if(watching)
++		{
++			quota = std::min(quota, 16);
++			pc0 = m_ee->m_EE.m_State.nPC;
++		}
++		int executed = m_ee->ExecuteCpu(quota);
++		if(watching) m_ee->m_os->WatchTick(pc0);
+ 		if(m_ee->IsCpuIdle())
+ 		{
+ 			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
 diff --git a/Source/PS2VM.h b/Source/PS2VM.h
 index c4f8be0..4a97856 100644
 --- a/Source/PS2VM.h
@@ -75,7 +93,7 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..4932f4b 100644
+index 857855c..8a5ae7a 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
 @@ -249,6 +249,10 @@ void CPS2OS::Initialize(uint32 ramSize)
@@ -147,7 +165,7 @@ index 857855c..4932f4b 100644
  		//Execute ERET
  		m_ee.m_State.nCOP0[CCOP_SCU::STATUS] &= ~(CMIPS::STATUS_EXL);
  		m_ee.m_State.nPC = m_ee.m_State.nGPR[CMIPS::A0].nV0;
-@@ -3856,3 +3882,128 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3856,3 +3882,187 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -208,8 +226,60 @@ index 857855c..4932f4b 100644
 +			r += buf;
 +		}
 +	}
++	r += "],\"watch\":[";
++	for(size_t i = 0; i < m_watchHits.size(); i++) r += (i ? "," : "") + m_watchHits[i];
 +	r += "],\"crash\":" + (m_crashJson.empty() ? std::string("null") : m_crashJson) + "}";
 +	return r;
++}
++
++void CPS2OS::WatchTick(uint32 pc0)
++{
++	m_pcRing[m_pcRingPos++ & 15] = pc0;
++	if(m_watchLen == 0 || m_watchLen > 64 || m_watchAddr + m_watchLen > m_ramSize) return;
++	const uint32* p = reinterpret_cast<const uint32*>(m_ram + m_watchAddr);
++	uint32 words = m_watchLen / 4;
++	bool zero = true, prevZero = true;
++	for(uint32 i = 0; i < words; i++)
++	{
++		if(p[i] != 0) zero = false;
++		if(m_watchPrev[i] != 0) prevZero = false;
++	}
++	if(zero && !prevZero)
++	{
++		std::string r = "{\"tid\":" + std::to_string(static_cast<uint32>(m_currentThreadId)) + ",\"pcs\":[";
++		for(uint32 i = 0; i < 8; i++)
++		{
++			r += (i ? "," : "") + std::to_string(m_pcRing[(m_pcRingPos - 8 + i) & 15]);
++		}
++		r += "],\"code\":[";
++		for(uint32 i = 0; i < 8; i++)
++		{
++			uint32 a = m_pcRing[(m_pcRingPos - 8 + i) & 15] & 0x1FFFFFFF;
++			r += (i ? ",[" : "[");
++			for(uint32 k = 0; k < 12; k++)
++			{
++				r += (k ? "," : "") + std::to_string((a + k * 4 + 4) <= m_ramSize ? *reinterpret_cast<uint32*>(m_ram + a + k * 4) : 0u);
++			}
++			r += "]";
++		}
++		r += "],\"regs\":[";
++		for(int i = 0; i < 32; i++) r += (i ? "," : "") + std::to_string(m_ee.m_State.nGPR[i].nV0);
++		r += "],\"old\":[";
++		for(uint32 i = 0; i < words; i++) r += (i ? "," : "") + std::to_string(m_watchPrev[i]);
++		r += "],\"sys\":[";
++		uint32 n = std::min<uint32>(m_sysRingPos, 6);
++		for(uint32 i = 0; i < n; i++)
++		{
++			auto& e = m_sysRing[(m_sysRingPos - n + i) & 63];
++			char buf[96];
++			snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3], e[4]);
++			r += buf;
++		}
++		r += "]}";
++		if(m_watchHits.size() >= 6) m_watchHits.erase(m_watchHits.begin());
++		m_watchHits.push_back(r);
++	}
++	for(uint32 i = 0; i < words; i++) m_watchPrev[i] = p[i];
 +}
 +
 +void CPS2OS::WatchCheck(uint32 func, uint32 epc)
@@ -250,6 +320,13 @@ index 857855c..4932f4b 100644
 +			first = false;
 +		}
 +	}
++	r += "],\"wide\":[";
++	if(sp >= 0x40 && sp < m_ramSize)
++	{
++		uint32 base = (sp - 0x40) & ~3u;
++		r += std::to_string(base);
++		for(uint32 i = 0; i < 320 && (base + i * 4 + 4) <= m_ramSize; i++) r += "," + std::to_string(*reinterpret_cast<uint32*>(m_ram + base + i * 4));
++	}
 +	r += "],\"code\":[";
 +	for(uint32 i = 0; i < 8 && (resumePc + i * 4 + 4) <= m_ramSize; i++)
 +	{
@@ -273,23 +350,14 @@ index 857855c..4932f4b 100644
 +		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
 +		r += buf;
 +	}
-+	r += "],\"ev\":[";
-+	uint32 en = std::min<uint32>(m_evRingPos, 48);
-+	for(uint32 i = 0; i < en; i++)
-+	{
-+		auto& e = m_evRing[(m_evRingPos - en + i) % 48];
-+		char buf[80];
-+		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
-+		r += buf;
-+	}
 +	r += "]}";
 +	return r;
 +}
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..e1582bd 100644
+index 8dab342..ab0fdb4 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -22,6 +22,19 @@ class CIopBios;
+@@ -22,6 +22,25 @@ class CIopBios;
  class CPS2OS : public CBiosDebugInfoProvider
  {
  public:
@@ -302,6 +370,12 @@ index 8dab342..e1582bd 100644
 +	bool m_watchWasZero = false;
 +	void SetWatch(uint32 addr, uint32 len) { m_watchAddr = addr; m_watchLen = len; m_watchWasZero = false; }
 +	void WatchCheck(uint32 func, uint32 epc);
++	uint32 m_pcRing[16] = {};
++	uint32 m_pcRingPos = 0;
++	uint32 m_watchPrev[16] = {};
++	std::vector<std::string> m_watchHits;
++	void WatchTick(uint32 pc0);
++	bool WatchActive() const { return m_watchLen != 0; }
 +	void EvLog(uint32 kind, uint32 a, uint32 b, uint32 c) { auto& e = m_evRing[m_evRingPos++ % 48]; e[0] = kind; e[1] = a; e[2] = b; e[3] = c; }
 +	bool m_crashCaptured = false;
 +	std::string m_crashJson;

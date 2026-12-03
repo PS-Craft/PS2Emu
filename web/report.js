@@ -43,7 +43,13 @@ export function summarizeHang(h){
     ...(c.code && c.code.length ? ["  Code: " + c.code.map(hex8).join(" ")] : []),
     ...(c.sys && c.sys.length ? ["  Letzte Systemaufrufe davor: " + c.sys.slice(-16).map(e => `${EE_SYS[e[0]] || (e[0] >>> 31 && EE_SYS[(-e[0]) >>> 0] ? "i:" + EE_SYS[(-e[0]) >>> 0] : "0x" + hex8(e[0]))}(${hex8(e[1])})t${e[2]}@${hex8(e[3])}${e[4] != null ? " sp" + hex8(e[4]) : ""}`).join(" ")] : []),
     ...(c.ev && c.ev.length ? ["  Kern-Ereignisse (1=Stack-Nullung sp,tid,sema; 2=Kontext-Schreiben ptr,tid,sema; 3=Warten sp,tid,flags; 4=Überwachung wurde null: syscall,tid,epc): " + c.ev.slice(-40).map(e => `${e[0]}:${hex8(e[1])},${e[2]},${hex8(e[3])}`).join(" ")] : [])] : [];
-  return [...crash, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+  const w = h.ee && h.ee.watch && h.ee.watch.length ? h.ee.watch[h.ee.watch.length - 1] : null;
+  const watch = w ? [`ÜBERWACHUNG: Frame wurde genullt (Thread ${w.tid}), ${h.ee.watch.length} Treffer; letzte Block-Starts: ${w.pcs.map(hex8).join(" ")}`,
+    "  alt: " + w.old.map(hex8).join(" "),
+    "  Regs: " + w.regs.map((v, i) => `${rn[i]}=${hex8(v)}`).join(" "),
+    ...(w.sys && w.sys.length ? ["  Syscalls: " + w.sys.map(e => `${EE_SYS[e[0]] || "0x" + hex8(e[0])}(${hex8(e[1])})t${e[2]}@${hex8(e[3])} sp${hex8(e[4])}`).join(" ")] : []),
+    ...(w.code || []).slice(-4).map((c2, i) => `  Code @${hex8(w.pcs[w.pcs.length - 4 + i])}: ${c2.map(hex8).join(" ")}`)] : [];
+  return [...crash, ...watch, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */
@@ -77,7 +83,8 @@ export function buildReport(p){
   if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 3600), "```");
   if(p.note) head.push("", "**Beschreibung:**", p.note.slice(0, 500));
   const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null, debug: dbg.length ? dbg : null }) + "\n```";
-  return { head: head.join("\n"), sys, lines };
+  const raw = x.hang ? "\n**Roh-Daten (Kern):**\n```json\n" + JSON.stringify(x.hang) + "\n```" : "";
+  return { head: head.join("\n"), sys, lines, raw };
 }
 
 /** Fügt die Teile zusammen und kürzt die Logzeilen von vorn, bis die URL passt. */
@@ -126,7 +133,7 @@ export function openReportSheet(o){
   const info = o.diag.systemInfo();
   const refresh = () => {
     const parts = buildReport({ info, lines: o.diag.lines, extra: ctx, includeGame: cb.checked, note: note.value, kind: o.kind });
-    current = buildIssueUrl(parts); current.full = `${parts.head}\n\n${parts.sys}\n\n\`\`\`\n${parts.lines.join("\n")}\n\`\`\``;
+    current = buildIssueUrl(parts); current.full = `${parts.head}\n\n${parts.sys}\n${parts.raw || ""}\n\n\`\`\`\n${parts.lines.join("\n")}\n\`\`\``;
     pre.textContent = current.body; warn.textContent = tr("truncated", o.t); warn.hidden = !current.truncated;
   };
   note.addEventListener("input", refresh); cb.addEventListener("change", refresh);
