@@ -273,6 +273,15 @@ index 857855c..4932f4b 100644
 +		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
 +		r += buf;
 +	}
++	r += "],\"ev\":[";
++	uint32 en = std::min<uint32>(m_evRingPos, 48);
++	for(uint32 i = 0; i < en; i++)
++	{
++		auto& e = m_evRing[(m_evRingPos - en + i) % 48];
++		char buf[80];
++		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
++		r += buf;
++	}
 +	r += "]}";
 +	return r;
 +}
