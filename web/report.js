@@ -13,6 +13,21 @@ export function repoSlug(loc = globalThis.location){
   return REPO_FALLBACK;
 }
 
+const EE_ST = { 1: "läuft", 2: "schläft", 3: "wartet Sema", 4: "suspendiert", 5: "susp+wartet", 6: "susp+schläft", 7: "zombie" };
+const IOP_ST = { 1: "dormant", 2: "läuft", 3: "schläft", 4: "wartet Sema", 5: "wartet Event", 6: "wartet Msgbox", 7: "wartet Fpl", 8: "wartet VBlank-Start", 9: "wartet VBlank-Ende", 10: "wartet CdSync" };
+/** Fasst den Kern-Dump (getHangInfo) kompakt zusammen: nur Threads, die nicht dormant/zombie sind. */
+export function summarizeHang(h){
+  if(!h) return null;
+  const hex = n => "0x" + (n >>> 0).toString(16);
+  const fmt = (side, d, names, dormant) => !d ? [] : [
+    `${side} (aktiv: Thread ${d.cur}):`,
+    ...d.threads.filter(t => !dormant.includes(t[1])).map(t => `  t${t[0]} ${names[t[1]] || t[1]}${t[5] ? " #" + t[5] : ""} prio ${t[2]} pc ${hex(t[3])} ra ${hex(t[4])}`),
+    ...(d.semWait.length ? ["  Semaphoren mit Wartenden (id, count, wartend): " + d.semWait.map(x => `(${x.join(",")})`).join(" ")] : []),
+  ];
+  const cd = h.iop && h.iop.cdvd ? [`CDVD: Befehl ${h.iop.cdvd.cmd} (0 keiner, 1 Lesen, 2 Suchen), Rest ${h.iop.cdvd.delay}, Status ${h.iop.cdvd.status}, Stream-Pos ${h.iop.cdvd.streamPos}`] : [];
+  return [...fmt("EE", h.ee, EE_ST, [7]), ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+}
+
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */
 export function redact(lines, gameName){
   if(!gameName) return lines;
@@ -40,6 +55,8 @@ export function buildReport(p){
     const hex = n => "0x" + (n >>> 0).toString(16), eeSet = new Set(dbg.map(d => d.eePc)), iopSet = new Set(dbg.map(d => d.iopPc)), vb = dbg[dbg.length - 1].vblank - dbg[0].vblank;
     head.push(`**EE-PC (letzte ${dbg.length} s):** ${eeSet.size} verschiedene${eeSet.size <= 2 ? " – möglicher Hänger bei " + [...eeSet].map(hex).join(", ") : ""}`, `**IOP-PC:** ${iopSet.size} verschiedene${iopSet.size <= 2 ? " – " + [...iopSet].map(hex).join(", ") : ""}, Vblanks +${vb}`);
   }
+  const hang = summarizeHang(x.hang);
+  if(hang) head.push("", "**Kern-Zustand beim Melden:**", "```", hang.slice(0, 1800), "```");
   if(p.note) head.push("", "**Beschreibung:**", p.note.slice(0, 500));
   const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null, debug: dbg.length ? dbg : null }) + "\n```";
   return { head: head.join("\n"), sys, lines };

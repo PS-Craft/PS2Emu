@@ -15,3 +15,8 @@ assert(r.url.length <= 7000 && r.truncated && r.lines >= 5, `url ${r.url.length}
 assert(r.url.startsWith("https://github.com/PS-Craft/PS2Emu/issues/new?title="));
 assert(decodeURIComponent(r.url).includes("Zeile 399"), "neueste Zeilen bleiben erhalten");
 console.log("report OK, url", r.url.length, "lines", r.lines);
+import { summarizeHang } from "../web/report.js";
+const hang = { ee: { cur: 3, threads: [[1, 3, 10, 0x1004, 0x2000, 7], [2, 7, 5, 0, 0, 0]], semWait: [[7, 0, 1]] }, iop: { cur: 5, threads: [[5, 4, 20, 0x210, 0x1000, 9], [6, 1, 1, 0, 0, 0]], semWait: [], cdvd: { cmd: 1, delay: 500, status: 2, streamPos: 77 } } };
+const sum = summarizeHang(hang);
+assert(sum.includes("t1 wartet Sema #7") && !sum.includes("t2") && !sum.includes("t6") && sum.includes("CDVD: Befehl 1") && sum.includes("(7,0,1)"), sum);
+console.log("hang summary OK");

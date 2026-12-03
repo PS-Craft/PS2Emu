@@ -218,11 +218,20 @@ function banner(o){
 }
 
 // ---------- Berichte ----------
+const hangNow = () => { try { return mod && mod.getHangInfo ? JSON.parse(mod.getHangInfo()) : null; } catch { return null; } };
+// Leerlauf-Erkennung: EE steht >= 10 s nur im Kernel-Leerlaufbereich (< 0x20000), IOP im Leerlauf, Vblanks laufen weiter -> Spiel wartet auf etwas, das nie kommt.
+let idleFlagged = false;
+function idleWatch(){
+  const w = dbgHist.slice(-10);
+  const idle = w.length === 10 && w.every(d => !d.paused && d.eePc < 0x20000 && d.iopPc === 528) && w[9].vblank - w[0].vblank > 300;
+  if(idle && !idleFlagged){ idleFlagged = true; diag.log("app", "idle-hang: EE/IOP im Leerlauf seit 10 s, Vblanks laufen"); diag.dispatchEvent(new CustomEvent("stall")); }
+  if(!idle) idleFlagged = false;
+}
 const dbgHist = []; // EE/IOP-Programmzähler pro Sekunde (Hang-Analyse)
 function reportContext(){
   const g = current ? { serial: current.serial, title: current.title, fileName: current.fileName } : null;
   return {
-    fps: fpsHist.slice(-60), debug: dbgHist.slice(-12), build: swVersion || "dev", game: g,
+    fps: fpsHist.slice(-60), debug: dbgHist.slice(-12), hang: hangNow(), build: swVersion || "dev", game: g,
     disc: mod && mod.discImageDevice ? { ...mod.discImageDevice.stats, size: current ? current.size : null } : null,
     settings: { menu: msGet(), app: { ...app }, lang: i18n.lang, persistentStorage: lib.persistent, pads: input ? input.getConnectedPads() : [], canvas: [$("outputCanvas").width, $("outputCanvas").height, devicePixelRatio] },
   };
@@ -565,7 +574,7 @@ setInterval(() => {
   if(paused){ diag.zeroSince = 0; return; }
   $("fps").textContent = t("app.fps", { n: f }); fpsHist.push(f); if(fpsHist.length > 120) fpsHist.shift();
   diag.tick(f, mod.discImageDevice && mod.discImageDevice.stats);
-  try { if(mod.getDebugInfo){ dbgHist.push(JSON.parse(mod.getDebugInfo())); if(dbgHist.length > 30) dbgHist.shift(); } } catch {}
+  try { if(mod.getDebugInfo){ dbgHist.push(JSON.parse(mod.getDebugInfo())); if(dbgHist.length > 30) dbgHist.shift(); idleWatch(); } } catch {}
 }, 1000);
 setInterval(() => { if(playing && !document.hidden) crumb("playing"); }, 5000);
 setInterval(() => { if(playing && !document.hidden) persistFS(); }, 60000);
