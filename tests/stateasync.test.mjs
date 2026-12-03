@@ -31,6 +31,6 @@ const r = await pg.evaluate(async () => {
 console.log(JSON.stringify(r));
 assert(r.pcInLoop, "EE-PC liegt in der Schleife"); assert(r.beginSave === true && r.beginWhilePending === false, "zweite Op wird abgelehnt");
 assert.equal(r.saveResult, 1); assert(r.saveSize > 1000); assert.equal(r.pollAfter, -2); assert.equal(r.loadResult, 1); assert.equal(r.badLoad, 0);
-assert(r.hang.ee.threads.length > 0 && Array.isArray(r.hang.ee.semWait) && r.hang.iop && r.hang.iop.cdvd && typeof r.hang.iop.cdvd.cmd === "number", "getHangInfo: " + JSON.stringify(r.hang).slice(0, 300));
+assert(r.hang.ee.threads.length > 0 && Array.isArray(r.hang.ee.semWait) && r.hang.iop && r.hang.iop.cdvd && typeof r.hang.iop.cdvd.cmd === "number" && r.hang.ee.regs.length === 32 && Array.isArray(r.hang.ee.stack) && Array.isArray(r.hang.ee.sys), "getHangInfo: " + JSON.stringify(r.hang).slice(0, 300));
 assert(r.ticks >= 3, "Main-Thread tickt waehrend der Op: " + r.ticks); assert(r.running); assert.deepEqual(errs, []);
 await br.close(); srv.close(); console.log("stateasync OK");

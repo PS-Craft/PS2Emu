@@ -20,3 +20,7 @@ const hang = { ee: { cur: 3, threads: [[1, 3, 10, 0x1004, 0x2000, 7], [2, 7, 5, 
 const sum = summarizeHang(hang);
 assert(sum.includes("t1 wartet Sema #7") && !sum.includes("t2") && !sum.includes("t6") && sum.includes("CDVD: Befehl 1") && sum.includes("(7,0,1)"), sum);
 console.log("hang summary OK");
+const hang2 = { ee: { cur: 1, threads: [[1, 1, 2, 0x300c, 0, 0]], semWait: [], regs: Array.from({ length: 32 }, (_, i) => i), stack: [1, 2, 0x53bee8], sys: [[0x23, 5, 1, 0x1fc03004], [0x20, 0, 1, 0x100]] }, iop: null };
+const s2 = summarizeHang(hang2);
+assert(s2.includes("ExitThread a0=5 t1 @1fc03004") && s2.includes("CreateThread") && s2.includes("ra=1f") && s2.includes("Stack ab sp: 1 2 53bee8"), s2);
+console.log("hang detail OK");
