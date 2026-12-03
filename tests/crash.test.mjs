@@ -18,10 +18,10 @@ await pg.goto(`http://localhost:${srv.address().port}/t.html`);
 const r = await pg.evaluate(async (elf) => {
   const { default: Play } = await import("/Play.js");
   const mod = await Play({ locateFile: p => "/" + p, mainScriptUrlOrBlob: location.origin + "/Play.js", print() {}, printErr() {} });
-  mod.FS.mkdir("/work"); mod.ccall("initVm", "", [], []); mod.FS.writeFile("/work/c.elf", new Uint8Array(elf)); mod.bootElf("/work/c.elf");
+  mod.FS.mkdir("/work"); mod.ccall("initVm", "", [], []); mod.setWatch(0x3000, 0x20); mod.FS.writeFile("/work/c.elf", new Uint8Array(elf)); mod.bootElf("/work/c.elf");
   await new Promise(r => setTimeout(r, 2500)); const h1 = JSON.parse(mod.getHangInfo());
-  await new Promise(r => setTimeout(r, 1500)); const h2 = JSON.parse(mod.getHangInfo()); return { h1: h1.ee.crash, h2: h2.ee.crash, dbg: [mod.getDebugInfo(), JSON.stringify(h2.ee).slice(0, 600)] }; }, [...b]);
+  await new Promise(r => setTimeout(r, 1500)); const h2 = JSON.parse(mod.getHangInfo()); return { watchOk: Array.isArray(h1.ee.watch), wide: h1.ee.crash && h1.ee.crash.wide.length, h1: h1.ee.crash, h2: h2.ee.crash, dbg: [mod.getDebugInfo(), JSON.stringify(h2.ee).slice(0, 600)] }; }, [...b]);
 console.log(JSON.stringify(r.h1).slice(0, 400));
 assert(r.h1 && r.h1.pc < 0x30000, "Absturz erkannt, PC im Kernel-Bereich: " + JSON.stringify(r.h1));
 assert(r.h1.code.length === 8 && Array.isArray(r.h1.stack) && Array.isArray(r.h1.sys) && Array.isArray(r.h1.ev)); assert.deepEqual(r.h1, r.h2, "Momentaufnahme bleibt eingefroren (einmalig)"); assert.deepEqual(errs, []);
-await br.close(); srv.close(); console.log("crash OK");
+assert(r.watchOk && r.wide > 100, "Watch+wide: " + r.wide); await br.close(); srv.close(); console.log("crash OK");
