@@ -28,3 +28,7 @@ console.log("hang detail OK");
 const s3 = summarizeHang({ ee: { cur: 1, threads: [], semWait: [], crash: { pc: 0x1004, tid: 1, regs: Array(32).fill(7), stack: [9], code: [0, 0], sys: [[0x23, 5, 1, 0x100]] } }, iop: null });
 assert(s3.startsWith("ABSTURZ-Momentaufnahme: Rücksprung nach 0x1004 (Thread 1)") && s3.includes("Code: 0 0") && s3.includes("ExitThread(5)t1@100"), s3);
 console.log("crash summary OK");
+
+const s4 = summarizeHang({ ee: { cur: 1, threads: [], semWait: [], low: { tid: 1, npc: 4, ticks: [[0x100000, 1, 2]], code: [[0x100000, 1, 2]], regs: Array(32).fill(1), stack: [0x1000, 5, 6] } }, iop: null });
+assert(s4.startsWith("SPRUNG AUS SPIELCODE nach 0x4 (Thread 1)") && s4.includes("100000/1/2") && s4.includes("Stack @1000: 5 6"), s4);
+console.log("low summary OK");
