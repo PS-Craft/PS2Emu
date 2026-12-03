@@ -156,7 +156,7 @@ export class StateManager {
       // Thumbnail zuerst: der Framebuffer ist direkt nach dem Anhalten am ehesten noch gueltig
       const tc = captureThumb(canvas || this.canvas);
       let ok = false;
-      try { ok = !!this.mod.saveState(path); } catch (e) { console.warn('saveState failed', e); }
+      try { ok = await this._stateOp(true, path); } catch (e) { console.warn('saveState failed', e); }
       if (!ok) { this._rm(path); if (onCaptured) onCaptured(); return false; }
       try {
         const bytes = new Uint8Array(this.mod.FS.readFile(path));
@@ -185,12 +185,29 @@ export class StateManager {
       const path = this._path(gameId, sl);
       try {
         this.mod.FS.writeFile(path, rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes));
-        if (this.mod.loadState(path)) return true;
+        if (await this._stateOp(false, path)) return true;
         this._discardPartial();
         return false;
       } catch (e) { console.warn('loadSlot failed', e); this._discardPartial(); return false; }
       finally { this._rm(path); }
     });
+  }
+
+  /**
+   * Fuehrt saveState/loadState aus, ohne den Main-Thread zu blockieren: Der Emulator-Thread braucht dessen Event-Loop,
+   * um Disc-Reads abzuschliessen. Ein synchrones Warten waere ein Deadlock, sobald ein Read gerade laeuft.
+   */
+  async _stateOp(save, path) {
+    const m = this.mod;
+    if (typeof m.stateOpBegin !== 'function') return !!(save ? m.saveState(path) : m.loadState(path)); // aelterer Core / Tests
+    if (!m.stateOpBegin(save, path)) return false;
+    const t0 = Date.now();
+    for (;;) {
+      const r = m.stateOpPoll();
+      if (r >= 0) return r === 1;
+      if (r === -2 || Date.now() - t0 > 120000) return false;
+      await new Promise((res) => setTimeout(res, 8));
+    }
   }
 
   // Ein fehlgeschlagenes loadState kann den VM-Zustand halb ueberschrieben haben: neu starten statt halb geladen weiterlaufen.

@@ -35,8 +35,13 @@ export function buildReport(p){
     `**Art:** ${p.kind || "Manuell"}`, `**Version:** ${x.build || "dev"}`, `**Spiel:** ${game}`,
     `**fps (letzte ${fps.length} s):** Ø ${avg}, min ${fps.length ? Math.min(...fps) : "–"}, max ${fps.length ? Math.max(...fps) : "–"}`,
   ];
+  const dbg = x.debug || [];
+  if(dbg.length >= 6){
+    const hex = n => "0x" + (n >>> 0).toString(16), eeSet = new Set(dbg.map(d => d.eePc)), iopSet = new Set(dbg.map(d => d.iopPc)), vb = dbg[dbg.length - 1].vblank - dbg[0].vblank;
+    head.push(`**EE-PC (letzte ${dbg.length} s):** ${eeSet.size} verschiedene${eeSet.size <= 2 ? " – möglicher Hänger bei " + [...eeSet].map(hex).join(", ") : ""}`, `**IOP-PC:** ${iopSet.size} verschiedene${iopSet.size <= 2 ? " – " + [...iopSet].map(hex).join(", ") : ""}, Vblanks +${vb}`);
+  }
   if(p.note) head.push("", "**Beschreibung:**", p.note.slice(0, 500));
-  const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null }, null, 1) + "\n```";
+  const sys = "```json\n" + JSON.stringify({ ...p.info, disc: x.disc || null, settings: x.settings || null, debug: dbg.length ? dbg : null }) + "\n```";
   return { head: head.join("\n"), sys, lines };
 }
 

@@ -218,10 +218,11 @@ function banner(o){
 }
 
 // ---------- Berichte ----------
+const dbgHist = []; // EE/IOP-Programmzähler pro Sekunde (Hang-Analyse)
 function reportContext(){
   const g = current ? { serial: current.serial, title: current.title, fileName: current.fileName } : null;
   return {
-    fps: fpsHist.slice(-60), build: swVersion || "dev", game: g,
+    fps: fpsHist.slice(-60), debug: dbgHist.slice(-12), build: swVersion || "dev", game: g,
     disc: mod && mod.discImageDevice ? { ...mod.discImageDevice.stats, size: current ? current.size : null } : null,
     settings: { menu: msGet(), app: { ...app }, lang: i18n.lang, persistentStorage: lib.persistent, pads: input ? input.getConnectedPads() : [], canvas: [$("outputCanvas").width, $("outputCanvas").height, devicePixelRatio] },
   };
@@ -564,6 +565,7 @@ setInterval(() => {
   if(paused){ diag.zeroSince = 0; return; }
   $("fps").textContent = t("app.fps", { n: f }); fpsHist.push(f); if(fpsHist.length > 120) fpsHist.shift();
   diag.tick(f, mod.discImageDevice && mod.discImageDevice.stats);
+  try { if(mod.getDebugInfo){ dbgHist.push(JSON.parse(mod.getDebugInfo())); if(dbgHist.length > 30) dbgHist.shift(); } } catch {}
 }, 1000);
 setInterval(() => { if(playing && !document.hidden) crumb("playing"); }, 5000);
 setInterval(() => { if(playing && !document.hidden) persistFS(); }, 60000);
@@ -573,8 +575,11 @@ async function wakeLock(on){
   try {
     if(!on){ if(lock){ await lock.release(); lock = null; } return; }
     if(navigator.wakeLock && !lock){ lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => { lock = null; }); }
-  } catch(e){ diag.log("app", "wakeLock: " + (e && e.name)); }
+  } catch(e){ diag.log("app", "wakeLock: " + (e && e.name)); wantLock = on; }
 }
+// Display-Sperre braucht eine Nutzergeste: bei Ablehnung mit der nächsten Berührung erneut versuchen.
+let wantLock = false;
+addEventListener("pointerdown", () => { if(wantLock){ wantLock = false; wakeLock(true); } }, { capture: true });
 let autoPaused = false;
 document.addEventListener("visibilitychange", () => {
   if(document.hidden){
