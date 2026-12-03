@@ -55,7 +55,8 @@ export function summarizeHang(h){
     "  Regs: " + lo.regs.map((v, i) => `${rn[i]}=${hex8(v)}`).join(" "),
     ...lo.code.slice(0, 5).map(c2 => `  Code @${hex8(c2[0])}: ${c2.slice(1).map(hex8).join(" ")}`),
     ...(lo.stack && lo.stack.length ? [`  Stack @${hex8(lo.stack[0])}: ${lo.stack.slice(1, 49).map(hex8).join(" ")}`] : [])] : [];
-  return [...low, ...crash, ...watch, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
+  const sifs = h.ee && h.ee.sif && h.ee.sif.length ? ["SIF-Pakete (1=EE→IOP Befehl, 2=IOP→EE; Adresse Größe Wörter):", ...h.ee.sif.slice(-10).map(e => `  ${e[0]} ${hex8(e[1])} ${hex8(e[2])}: ${e.slice(3, 13).map(hex8).join(" ")}`)] : [];
+  return [...low, ...sifs, ...crash, ...watch, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 
 /** Entfernt Dateinamen aus Logzeilen, außer die Person erlaubt es. */

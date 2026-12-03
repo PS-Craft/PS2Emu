@@ -93,7 +93,7 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..de286b5 100644
+index 857855c..1f2046d 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
 @@ -249,6 +249,12 @@ void CPS2OS::Initialize(uint32 ramSize)
@@ -167,7 +167,7 @@ index 857855c..de286b5 100644
  		//Execute ERET
  		m_ee.m_State.nCOP0[CCOP_SCU::STATUS] &= ~(CMIPS::STATUS_EXL);
  		m_ee.m_State.nPC = m_ee.m_State.nGPR[CMIPS::A0].nV0;
-@@ -3856,3 +3884,225 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3856,3 +3884,244 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -228,7 +228,7 @@ index 857855c..de286b5 100644
 +			r += buf;
 +		}
 +	}
-+	r += "],\"low\":" + (m_lowJson.empty() ? std::string("null") : m_lowJson) + ",\"watch\":[";
++	r += "],\"sif\":" + m_sif.DumpDbgJson() + ",\"low\":" + (m_lowJson.empty() ? std::string("null") : m_lowJson) + ",\"watch\":[";
 +	for(size_t i = 0; i < m_watchHits.size(); i++) r += (i ? "," : "") + m_watchHits[i];
 +	r += "],\"crash\":" + (m_crashJson.empty() ? std::string("null") : m_crashJson) + "}";
 +	return r;
@@ -260,6 +260,25 @@ index 857855c..de286b5 100644
 +				r += (i ? ",[" : "[") + std::to_string(a);
 +				for(uint32 k = 0; k < 20; k++) r += "," + std::to_string((a + k * 4 + 4) <= m_ramSize ? *reinterpret_cast<uint32*>(m_ram + a + k * 4) : 0u);
 +				r += "]";
++			}
++			r += "],\"win\":[";
++			for(uint32 i = 0; i < 3 && i < cnt; i++)
++			{
++				uint32 a = (i < 2) ? (m_tickRing[(m_tickPos - 1 - i) & 31][0] & 0x1FFFFFFF) : 0x53ff80;
++				uint32 base = (a >= 0x100 ? a - 0x100 : 0) & ~3u;
++				r += (i ? ",[" : "[") + std::to_string(base);
++				for(uint32 k = 0; k < 320; k++) r += "," + std::to_string((base + k * 4 + 4) <= m_ramSize ? *reinterpret_cast<uint32*>(m_ram + base + k * 4) : 0u);
++				r += "]";
++			}
++			r += "],\"glob\":[";
++			{
++				static const uint32 gl[] = {0x81bd00, 0x8a5400};
++				for(int g = 0; g < 2; g++)
++				{
++					r += (g ? ",[" : "[") + std::to_string(gl[g]);
++					for(uint32 k = 0; k < 96; k++) r += "," + std::to_string(*reinterpret_cast<uint32*>(m_ram + gl[g] + k * 4));
++					r += "]";
++				}
 +			}
 +			r += "],\"regs\":[";
 +			for(int i = 0; i < 32; i++) r += (i ? "," : "") + std::to_string(m_ee.m_State.nGPR[i].nV0);
@@ -426,6 +445,74 @@ index 8dab342..81c5876 100644
  	typedef std::vector<std::string> ArgumentList;
  
  	typedef Framework::CSignal<void(const char*, const ArgumentList&)> RequestLoadExecutableEvent;
+diff --git a/Source/ee/SIF.cpp b/Source/ee/SIF.cpp
+index 0a65c8a..c06d26f 100644
+--- a/Source/ee/SIF.cpp
++++ b/Source/ee/SIF.cpp
+@@ -193,6 +193,7 @@ uint32 CSIF::ReceiveDMA6(uint32 nSrcAddr, uint32 nSize, uint32 nDstAddr, bool is
+ 	else if(nDstAddr == m_nSUBADDR)
+ 	{
+ 		auto hdr = reinterpret_cast<SIFCMDHEADER*>(m_eeRam + nSrcAddr);
++		DbgLog(1, nSrcAddr, nSize, hdr);
+ 
+ 		CLog::GetInstance().Print(LOG_NAME, "Received command 0x%08X.\r\n", hdr->commandId);
+ 
+@@ -281,8 +282,23 @@ void CSIF::MarkPacketProcessed()
+ 	m_packetProcessed = true;
+ }
+ 
++std::string CSIF::DumpDbgJson() const
++{
++	std::string r = "[";
++	uint32 n = std::min<uint32>(m_dbgPos, 48);
++	for(uint32 i = 0; i < n; i++)
++	{
++		auto& e = m_dbgRing[(m_dbgPos - n + i) % 48];
++		r += (i ? ",[" : "[");
++		for(int k = 0; k < 14; k++) r += (k ? "," : "") + std::to_string(e[k]);
++		r += "]";
++	}
++	return r + "]";
++}
++
+ void CSIF::SendDMA(const void* data, uint32 dstAddr, uint32 size)
+ {
++	DbgLog(2, dstAddr, size, data);
+ 	memcpy(m_eeRam + dstAddr, data, size);
+ 
+ 	uint32 qwc = (size + 0x0F) / 0x10;
+diff --git a/Source/ee/SIF.h b/Source/ee/SIF.h
+index 09b993f..f49cd7d 100644
+--- a/Source/ee/SIF.h
++++ b/Source/ee/SIF.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <algorithm>
++#include <cstring>
++#include <string>
+ #include <map>
+ #include <vector>
+ #include "../SifDefs.h"
+@@ -40,6 +43,18 @@ public:
+ 
+ 	void SendDMA(const void*, uint32, uint32);
+ 
++	//Diagnose: Ringpuffer der letzten SIF-Pakete (Richtung 1 = EE->IOP Befehl, 2 = IOP->EE)
++	uint32 m_dbgRing[48][14] = {};
++	uint32 m_dbgPos = 0;
++	void DbgLog(uint32 dir, uint32 addr, uint32 size, const void* data)
++	{
++		auto& e = m_dbgRing[m_dbgPos++ % 48];
++		e[0] = dir; e[1] = addr; e[2] = size;
++		memset(&e[3], 0, 11 * 4);
++		memcpy(&e[3], data, std::min<uint32>(size, 44));
++	}
++	std::string DumpDbgJson() const;
++
+ 	uint32 GetRegister(uint32);
+ 	void SetRegister(uint32, uint32);
+ 
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
 index 57e58ba..2004d22 100644
 --- a/Source/gs/GSHandler.cpp
