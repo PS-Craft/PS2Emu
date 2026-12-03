@@ -75,7 +75,7 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..858aa80 100644
+index 857855c..4932f4b 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
 @@ -249,6 +249,10 @@ void CPS2OS::Initialize(uint32 ramSize)
@@ -115,7 +115,7 @@ index 857855c..858aa80 100644
  
  		return;
  	}
-@@ -3184,6 +3192,16 @@ void CPS2OS::HandleSyscall()
+@@ -3184,6 +3192,18 @@ void CPS2OS::HandleSyscall()
  
  	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
  
@@ -127,12 +127,14 @@ index 857855c..858aa80 100644
 +		e[1] = m_ee.m_State.nGPR[CMIPS::A0].nV0;
 +		e[2] = static_cast<uint32>(m_currentThreadId);
 +		e[3] = searchAddress;
++		e[4] = m_ee.m_State.nGPR[CMIPS::SP].nV0;
 +	}
++	WatchCheck(func, searchAddress);
 +
  	if(func == SYSCALL_CUSTOM_RESCHEDULE)
  	{
  		//Reschedule
-@@ -3191,6 +3209,12 @@ void CPS2OS::HandleSyscall()
+@@ -3191,6 +3211,12 @@ void CPS2OS::HandleSyscall()
  	}
  	else if(func == SYSCALL_CUSTOM_EXITINTERRUPT)
  	{
@@ -145,7 +147,7 @@ index 857855c..858aa80 100644
  		//Execute ERET
  		m_ee.m_State.nCOP0[CCOP_SCU::STATUS] &= ~(CMIPS::STATUS_EXL);
  		m_ee.m_State.nPC = m_ee.m_State.nGPR[CMIPS::A0].nV0;
-@@ -3856,3 +3880,112 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3856,3 +3882,128 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -210,6 +212,22 @@ index 857855c..858aa80 100644
 +	return r;
 +}
 +
++void CPS2OS::WatchCheck(uint32 func, uint32 epc)
++{
++	if(m_watchLen == 0 || m_watchAddr + m_watchLen > m_ramSize) return;
++	bool zero = true;
++	const uint32* p = reinterpret_cast<const uint32*>(m_ram + m_watchAddr);
++	for(uint32 i = 0; i < m_watchLen / 4; i++)
++	{
++		if(p[i] != 0) { zero = false; break; }
++	}
++	if(zero && !m_watchWasZero)
++	{
++		EvLog(4, func, m_currentThreadId, epc);
++	}
++	m_watchWasZero = zero;
++}
++
 +std::string CPS2OS::BuildCrashSnapshot(uint32 resumePc) const
 +{
 +	std::string r = "{\"pc\":" + std::to_string(resumePc) + ",\"tid\":" + std::to_string(static_cast<uint32>(m_currentThreadId)) + ",\"regs\":[";
@@ -242,8 +260,8 @@ index 857855c..858aa80 100644
 +	for(uint32 i = 0; i < n; i++)
 +	{
 +		auto& e = m_sysRing[(m_sysRingPos - n + i) & 63];
-+		char buf[80];
-+		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
++		char buf[96];
++		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3], e[4]);
 +		r += buf;
 +	}
 +	r += "],\"ev\":[";
@@ -259,18 +277,22 @@ index 857855c..858aa80 100644
 +	return r;
 +}
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..d6da3ae 100644
+index 8dab342..e1582bd 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -22,6 +22,15 @@ class CIopBios;
+@@ -22,6 +22,19 @@ class CIopBios;
  class CPS2OS : public CBiosDebugInfoProvider
  {
  public:
 +	std::string DumpStateJson() const;
-+	uint32 m_sysRing[64][4] = {};
++	uint32 m_sysRing[64][5] = {};
 +	uint32 m_sysRingPos = 0;
 +	uint32 m_evRing[48][4] = {};
 +	uint32 m_evRingPos = 0;
++	uint32 m_watchAddr = 0, m_watchLen = 0;
++	bool m_watchWasZero = false;
++	void SetWatch(uint32 addr, uint32 len) { m_watchAddr = addr; m_watchLen = len; m_watchWasZero = false; }
++	void WatchCheck(uint32 func, uint32 epc);
 +	void EvLog(uint32 kind, uint32 a, uint32 b, uint32 c) { auto& e = m_evRing[m_evRingPos++ % 48]; e[0] = kind; e[1] = a; e[2] = b; e[3] = c; }
 +	bool m_crashCaptured = false;
 +	std::string m_crashJson;
@@ -512,7 +534,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..9066146 100644
+index 999e24c..af465cf 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,18 +1,45 @@
@@ -649,7 +671,7 @@ index 999e24c..9066146 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +120,179 @@ void clearStats()
+@@ -139,6 +120,184 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -712,6 +734,11 @@ index 999e24c..9066146 100644
 +	auto iopBios = dynamic_cast<CIopBios*>(g_virtualMachine->m_iop->m_bios.get());
 +	std::string r = "{\"ee\":" + g_virtualMachine->m_ee->m_os->DumpStateJson() + ",\"iop\":" + (iopBios ? iopBios->DumpStateJson() : std::string("null")) + "}";
 +	return r;
++}
++
++void setWatch(uint32_t addr, uint32_t len)
++{
++	g_virtualMachine->m_ee->m_os->SetWatch(addr, len);
 +}
 +
 +void setSpeed(int percent)
@@ -829,7 +856,7 @@ index 999e24c..9066146 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +301,23 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +306,24 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
@@ -851,6 +878,7 @@ index 999e24c..9066146 100644
 +	function("stateOpPoll", &stateOpPoll);
 +	function("getDebugInfo", &getDebugInfo);
 +	function("getHangInfo", &getHangInfo);
++	function("setWatch", &setWatch);
 +	function("getPadValue", &getPadValue);
  }
 diff --git a/Source/ui_js/Ps2VmJs.cpp b/Source/ui_js/Ps2VmJs.cpp
