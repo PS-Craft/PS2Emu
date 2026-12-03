@@ -528,6 +528,88 @@ index 09b993f..f49cd7d 100644
  	uint32 GetRegister(uint32);
  	void SetRegister(uint32, uint32);
  
+diff --git a/Source/gs/GSH_OpenGL/CMakeLists.txt b/Source/gs/GSH_OpenGL/CMakeLists.txt
+index 0f89436..906e540 100644
+--- a/Source/gs/GSH_OpenGL/CMakeLists.txt
++++ b/Source/gs/GSH_OpenGL/CMakeLists.txt
+@@ -35,3 +35,6 @@ add_library(gsh_opengl STATIC
+ target_link_libraries(gsh_opengl Framework_OpenGl ${GSH_OPENGL_PROJECT_LIBS})
+ target_include_directories(gsh_opengl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source/gs/GSH_OpenGL/)
+ target_compile_options(gsh_opengl PRIVATE ${GSH_OPENGL_COMPILE_OPTIONS})
++if(EMSCRIPTEN)
++	target_compile_options(gsh_opengl PRIVATE -msimd128)
++endif()
+diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+index 7eb9460..548d783 100644
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+@@ -1790,11 +1790,14 @@ void CGSH_OpenGL::DoRenderPass()
+ 	{
+ 		glActiveTexture(GL_TEXTURE0);
+ 		glBindTexture(GL_TEXTURE_2D, m_renderState.texture0Handle);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
++		if(m_renderState.texture0Handle != 0) //Parameter auf Handle 0 sind wirkungslos
++		{
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m_renderState.texture0MinFilter);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m_renderState.texture0MagFilter);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
++		}
+ 
+ 		glActiveTexture(GL_TEXTURE1);
+ 		glBindTexture(GL_TEXTURE_2D, m_renderState.texture1Handle);
+diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
+index 01a1217..22181d0 100644
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
+@@ -722,14 +722,15 @@ GLuint CGSH_OpenGL::PalCache_Search(const TEX0& tex0)
+ 	for(auto paletteIterator(m_paletteCache.begin());
+ 	    paletteIterator != m_paletteCache.end(); paletteIterator++)
+ 	{
+-		auto palette = *paletteIterator;
++		const auto& palette = *paletteIterator;
+ 		if(!palette->m_live) continue;
+ 		if(CGsPixelFormats::IsPsmIDTEX4(tex0.nPsm) != palette->m_isIDTEX4) continue;
+ 		if(tex0.nCPSM != palette->m_cpsm) continue;
+ 		if(tex0.nCSA != palette->m_csa) continue;
+-		m_paletteCache.erase(paletteIterator);
+-		m_paletteCache.push_front(palette);
+-		return palette->m_texture;
++		GLuint paletteTexture = palette->m_texture;
++		if(paletteIterator != m_paletteCache.begin())
++			m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
++		return paletteTexture;
+ 	}
+ 
+ 	return 0;
+@@ -740,7 +741,7 @@ GLuint CGSH_OpenGL::PalCache_Search(unsigned int entryCount, const uint32* conte
+ 	for(auto paletteIterator(m_paletteCache.begin());
+ 	    paletteIterator != m_paletteCache.end(); paletteIterator++)
+ 	{
+-		auto palette = *paletteIterator;
++		const auto& palette = *paletteIterator;
+ 
+ 		if(palette->m_texture == 0) continue;
+ 
+@@ -751,9 +752,10 @@ GLuint CGSH_OpenGL::PalCache_Search(unsigned int entryCount, const uint32* conte
+ 
+ 		palette->m_live = true;
+ 
+-		m_paletteCache.erase(paletteIterator);
+-		m_paletteCache.push_front(palette);
+-		return palette->m_texture;
++		GLuint paletteTexture = palette->m_texture;
++		if(paletteIterator != m_paletteCache.begin())
++			m_paletteCache.splice(m_paletteCache.begin(), m_paletteCache, paletteIterator);
++		return paletteTexture;
+ 	}
+ 
+ 	return 0;
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
 index 57e58ba..2004d22 100644
 --- a/Source/gs/GSHandler.cpp
@@ -570,6 +652,28 @@ index 66bfe59..8fd09cc 100644
  	};
  
  	enum PRIVATE_REGISTER
+diff --git a/Source/gs/GsTextureCache.h b/Source/gs/GsTextureCache.h
+index 67b0882..0112ce7 100644
+--- a/Source/gs/GsTextureCache.h
++++ b/Source/gs/GsTextureCache.h
+@@ -48,12 +48,13 @@ public:
+ 		for(auto textureIterator(m_textureCache.begin());
+ 		    textureIterator != m_textureCache.end(); textureIterator++)
+ 		{
+-			auto texture = *textureIterator;
++			const auto& texture = *textureIterator;
+ 			if(!texture->m_live) continue;
+ 			if(maskedTex0 != texture->m_tex0) continue;
+-			m_textureCache.erase(textureIterator);
+-			m_textureCache.push_front(texture);
+-			return texture.get();
++			CTexture* result = texture.get();
++			if(textureIterator != m_textureCache.begin())
++				m_textureCache.splice(m_textureCache.begin(), m_textureCache, textureIterator);
++			return result;
+ 		}
+ 
+ 		return nullptr;
 diff --git a/Source/iop/IopBios.cpp b/Source/iop/IopBios.cpp
 index e6b722a..0e1609f 100644
 --- a/Source/iop/IopBios.cpp
@@ -762,7 +866,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..af465cf 100644
+index 999e24c..d5f14a3 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,18 +1,45 @@
@@ -837,7 +941,16 @@ index 999e24c..af465cf 100644
  extern "C" void initVm()
  {
  	EmscriptenWebGLContextAttributes attr;
-@@ -71,36 +80,13 @@ extern "C" void initVm()
+@@ -45,6 +54,8 @@ extern "C" void initVm()
+ 	attr.majorVersion = 2;
+ 	attr.minorVersion = 0;
+ 	attr.alpha = false;
++	attr.antialias = false; // Present-Dreieck braucht kein MSAA
++	attr.depth = false;     // GS-Tiefe liegt in eigenen Renderbuffers
+ 	g_context = emscripten_webgl_create_context("#outputCanvas", &attr);
+ 	assert(g_context >= 0);
+ 
+@@ -71,36 +82,13 @@ extern "C" void initVm()
  		g_inputProvider = std::make_shared<CInputProviderEmscripten>();
  		bindingManager.RegisterInputProvider(g_inputProvider);
  
@@ -881,7 +994,7 @@ index 999e24c..af465cf 100644
  	}
  
  	{
-@@ -108,15 +94,10 @@ extern "C" void initVm()
+@@ -108,15 +96,10 @@ extern "C" void initVm()
  		g_virtualMachine->CreateSoundHandler(CSH_OpenALProxy::GetFactoryFunction(g_soundHandler));
  	}
  
@@ -899,7 +1012,7 @@ index 999e24c..af465cf 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +120,184 @@ void clearStats()
+@@ -139,6 +122,184 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -1084,7 +1197,7 @@ index 999e24c..af465cf 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +306,24 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +308,24 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
