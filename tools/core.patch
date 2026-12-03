@@ -155,6 +155,21 @@ index faf0696..3d0f830 100644
  private:
  	typedef std::deque<ALuint> BufferList;
  
+diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
+index 51e6b69..2129daa 100644
+--- a/Source/ui_js/CMakeLists.txt
++++ b/Source/ui_js/CMakeLists.txt
+@@ -55,8 +55,9 @@ target_link_options(Play PRIVATE "--bind")
+ target_link_options(Play PRIVATE "-sMODULARIZE=1")
+ target_link_options(Play PRIVATE "-sEXPORT_ES6=1")
+ target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
+-target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
++target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'IDBFS', 'HEAPU8']")
+ target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
++target_link_options(Play PRIVATE "-lidbfs.js")
+ target_link_options(Play PRIVATE "-sALLOW_TABLE_GROWTH")
+ target_link_options(Play PRIVATE "-sALLOW_MEMORY_GROWTH")
+ #target_link_options(Play PRIVATE "-sASSERTIONS=2")
 diff --git a/Source/ui_js/InputProviderEmscripten.cpp b/Source/ui_js/InputProviderEmscripten.cpp
 index 763bc0f..a673238 100644
 --- a/Source/ui_js/InputProviderEmscripten.cpp
@@ -208,7 +223,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..62b531c 100644
+index 999e24c..83472e1 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,4 +1,6 @@
@@ -343,7 +358,7 @@ index 999e24c..62b531c 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +118,148 @@ void clearStats()
+@@ -139,6 +118,171 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -375,6 +390,29 @@ index 999e24c..62b531c 100644
 +bool loadState(std::string path)
 +{
 +	return g_virtualMachine->LoadStateBlocking(path);
++}
++
++uint32 getVblankCount();
++bool stateOpBegin(bool save, std::string path)
++{
++	return g_virtualMachine->BeginStateOp(save, path);
++}
++
++int stateOpPoll()
++{
++	return g_virtualMachine->PollStateOp();
++}
++
++//Diagnose: Programmzaehler von EE/IOP (racy gelesen, nur fuer Hang-Analyse) als JSON.
++std::string getDebugInfo()
++{
++	auto& ee = g_virtualMachine->m_ee->m_EE;
++	auto& iop = g_virtualMachine->m_iop->m_cpu;
++	char buf[256];
++	snprintf(buf, sizeof(buf), "{\"eePc\":%u,\"eeRa\":%u,\"iopPc\":%u,\"iopRa\":%u,\"vblank\":%u,\"paused\":%d}",
++	         ee.m_State.nPC, ee.m_State.nGPR[CMIPS::RA].nV0, iop.m_State.nPC, iop.m_State.nGPR[CMIPS::RA].nV0,
++	         getVblankCount(), g_virtualMachine->IsGamePaused() ? 1 : 0);
++	return std::string(buf);
 +}
 +
 +void setSpeed(int percent)
@@ -492,7 +530,7 @@ index 999e24c..62b531c 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +268,19 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +291,22 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
@@ -510,10 +548,13 @@ index 999e24c..62b531c 100644
 +	function("setAnalog", &setAnalog);
 +	function("setButton", &setButton);
 +	function("getVblankCount", &getVblankCount);
++	function("stateOpBegin", &stateOpBegin);
++	function("stateOpPoll", &stateOpPoll);
++	function("getDebugInfo", &getDebugInfo);
 +	function("getPadValue", &getPadValue);
  }
 diff --git a/Source/ui_js/Ps2VmJs.cpp b/Source/ui_js/Ps2VmJs.cpp
-index b779dbe..a1d3c64 100644
+index b779dbe..af1280a 100644
 --- a/Source/ui_js/Ps2VmJs.cpp
 +++ b/Source/ui_js/Ps2VmJs.cpp
 @@ -46,10 +46,14 @@ void CPs2VmJs::CreateVM()
@@ -546,7 +587,7 @@ index b779dbe..a1d3c64 100644
  			CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, path);
  			Reset();
  			m_ee->m_os->BootFromCDROM();
-@@ -81,4 +89,67 @@ void CPs2VmJs::BootDiscImage(std::string path)
+@@ -81,4 +89,110 @@ void CPs2VmJs::BootDiscImage(std::string path)
  		printf("Starting...\r\n");
  		ResumeImpl();
  	});
@@ -616,19 +657,63 @@ index b779dbe..a1d3c64 100644
 +		return false;
 +	}
 +}
++
++bool CPs2VmJs::BeginStateOp(bool save, const std::string& path)
++{
++	if(m_stateOpActive) return false;
++	try
++	{
++		if(save)
++		{
++			auto parent = fs::path(path).parent_path();
++			if(!parent.empty())
++			{
++				std::error_code ec;
++				fs::create_directories(parent, ec);
++			}
++			m_stateFuture = SaveState(fs::path(path));
++		}
++		else
++		{
++			m_stateFuture = LoadState(fs::path(path));
++		}
++		m_stateOpActive = true;
++		return true;
++	}
++	catch(...)
++	{
++		return false;
++	}
++}
++
++int CPs2VmJs::PollStateOp()
++{
++	if(!m_stateOpActive) return -2;
++	if(m_stateFuture.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return -1;
++	m_stateOpActive = false;
++	try
++	{
++		return m_stateFuture.get() ? 1 : 0;
++	}
++	catch(...)
++	{
++		return 0;
++	}
++}
 diff --git a/Source/ui_js/Ps2VmJs.h b/Source/ui_js/Ps2VmJs.h
-index 4484d5d..ff6afc6 100644
+index 4484d5d..9fdc2af 100644
 --- a/Source/ui_js/Ps2VmJs.h
 +++ b/Source/ui_js/Ps2VmJs.h
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,8 @@
  #pragma once
  
 +#include <atomic>
++#include <future>
 +#include <string>
  #include "PS2VM.h"
  
  class CPs2VmJs : public CPS2VM
-@@ -9,4 +11,24 @@ public:
+@@ -9,4 +12,31 @@ public:
  
  	void BootElf(std::string);
  	void BootDiscImage(std::string);
@@ -641,6 +726,11 @@ index 4484d5d..ff6afc6 100644
 +	bool SaveStateBlocking(const std::string&);
 +	bool LoadStateBlocking(const std::string&);
 +
++	//Non-blocking variants: the main thread must never wait for the emulation thread, because the emulation thread
++	//needs the main thread's event loop to finish disc reads. Only call from the main thread.
++	bool BeginStateOp(bool save, const std::string& path);
++	int PollStateOp(); //-2 none, -1 pending, 0 failed, 1 ok
++
 +private:
 +	enum BOOT_TYPE
 +	{
@@ -649,21 +739,9 @@ index 4484d5d..ff6afc6 100644
 +		BOOT_DISC,
 +	};
 +
++	std::future<bool> m_stateFuture;
++	bool m_stateOpActive = false;
 +	std::atomic<bool> m_gamePaused{true};
 +	BOOT_TYPE m_lastBootType = BOOT_NONE;
 +	std::string m_lastBootPath;
  };
-diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
---- a/Source/ui_js/CMakeLists.txt
-+++ b/Source/ui_js/CMakeLists.txt
-@@ -55,8 +55,9 @@
- target_link_options(Play PRIVATE "-sMODULARIZE=1")
- target_link_options(Play PRIVATE "-sEXPORT_ES6=1")
- target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
--target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
-+target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'IDBFS', 'HEAPU8']")
- target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
-+target_link_options(Play PRIVATE "-lidbfs.js")
- target_link_options(Play PRIVATE "-sALLOW_TABLE_GROWTH")
- target_link_options(Play PRIVATE "-sALLOW_MEMORY_GROWTH")
- #target_link_options(Play PRIVATE "-sASSERTIONS=2")
