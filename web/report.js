@@ -41,8 +41,8 @@ export function summarizeHang(h){
     ...(c.regs && c.regs.length === 32 ? ["  " + rn.map((n, i) => `${n}=${hex8(c.regs[i])}`).join(" ")] : []),
     ...(c.stack && c.stack.length ? ["  Stack: " + c.stack.map(hex8).join(" ")] : []),
     ...(c.code && c.code.length ? ["  Code: " + c.code.map(hex8).join(" ")] : []),
-    ...(c.sys && c.sys.length ? ["  Letzte Systemaufrufe davor: " + c.sys.slice(-16).map(e => `${EE_SYS[e[0]] || (e[0] >>> 31 && EE_SYS[(-e[0]) >>> 0] ? "i:" + EE_SYS[(-e[0]) >>> 0] : "0x" + hex8(e[0]))}(${hex8(e[1])})t${e[2]}@${hex8(e[3])}`).join(" ")] : []),
-    ...(c.ev && c.ev.length ? ["  Kern-Ereignisse (1=Stack-Nullung sp,tid,sema; 2=Kontext-Schreiben ptr,tid,sema; 3=Warten sp,tid,flags): " + c.ev.slice(-24).map(e => `${e[0]}:${hex8(e[1])},${e[2]},${hex8(e[3])}`).join(" ")] : [])] : [];
+    ...(c.sys && c.sys.length ? ["  Letzte Systemaufrufe davor: " + c.sys.slice(-16).map(e => `${EE_SYS[e[0]] || (e[0] >>> 31 && EE_SYS[(-e[0]) >>> 0] ? "i:" + EE_SYS[(-e[0]) >>> 0] : "0x" + hex8(e[0]))}(${hex8(e[1])})t${e[2]}@${hex8(e[3])}${e[4] != null ? " sp" + hex8(e[4]) : ""}`).join(" ")] : []),
+    ...(c.ev && c.ev.length ? ["  Kern-Ereignisse (1=Stack-Nullung sp,tid,sema; 2=Kontext-Schreiben ptr,tid,sema; 3=Warten sp,tid,flags; 4=Überwachung wurde null: syscall,tid,epc): " + c.ev.slice(-40).map(e => `${e[0]}:${hex8(e[1])},${e[2]},${hex8(e[3])}`).join(" ")] : [])] : [];
   return [...crash, ...fmt("EE", h.ee, EE_ST, [7]), ...regs, ...stack, ...sys, ...fmt("IOP", h.iop, IOP_ST, [1]), ...cd].join("\n");
 }
 

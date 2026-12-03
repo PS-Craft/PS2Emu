@@ -516,6 +516,8 @@ async function launch(id){
     diag.log("app", `start ${elf ? "elf" : "disc"} size=${e.size} canvas=${canvas.width}x${canvas.height} dpr=${devicePixelRatio}`);
     if(elf){ mod.FS.writeFile("/work/game.elf", new Uint8Array(await file.arrayBuffer())); mod.bootElf("/work/game.elf"); }
     else { mod.discImageDevice.setFile(file); mod.bootDiscImage("/work/" + e.fileName.replace(/[^\w.\-]/g, "_")); }
+    // Diagnose (GTA SA Freeze): Stack-Bereich des abstuerzenden Frames ueberwachen
+    try { if(e.serial === "SLUS_209.46" && mod.setWatch) mod.setWatch(0x1ffe6b0, 0x20); } catch(_){}
     lib.touch(id).catch(() => {});
     await menu.applySettings(id);
     canvas.focus();
