@@ -75,20 +75,47 @@ index c4f8be0..4a97856 100644
  	uint32 m_iopRamSize = PS2::IOP_BASE_RAM_SIZE;
  	uint32 m_hblankTicksTotal = 0;
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index 857855c..969d544 100644
+index 857855c..858aa80 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
-@@ -249,6 +249,9 @@ void CPS2OS::Initialize(uint32 ramSize)
+@@ -249,6 +249,10 @@ void CPS2OS::Initialize(uint32 ramSize)
  {
  	m_elf = nullptr;
  	m_idleEvaluator.Reset();
 +	m_crashCaptured = false;
 +	m_crashJson.clear();
 +	m_sysRingPos = 0;
++	m_evRingPos = 0;
  	m_ramSize = ramSize;
  
  	//Specially selected next thread id to make sure main thread id is 1.
-@@ -3184,6 +3187,16 @@ void CPS2OS::HandleSyscall()
+@@ -1282,6 +1286,7 @@ void CPS2OS::SemaReleaseSingleThread(uint32 semaId, bool cancelled)
+ 	uint32 returnValue = cancelled ? -1 : semaId;
+ 	auto context = reinterpret_cast<THREADCONTEXT*>(GetStructPtr(thread->contextPtr));
+ 	context->gpr[SC_RETURN].nD0 = static_cast<int32>(returnValue);
++	EvLog(2, thread->contextPtr, threadId, semaId);
+ 
+ 	sema->waitCount--;
+ }
+@@ -2738,6 +2743,7 @@ void CPS2OS::sc_SignalSema()
+ 		uint32 contextPtr = m_ee.m_State.nGPR[CMIPS::SP].nV0 - STACKRES;
+ 		auto context = GetStructPtr(contextPtr);
+ 		memset(context, 0, STACKRES);
++		EvLog(1, m_ee.m_State.nGPR[CMIPS::SP].nV0, m_currentThreadId, id);
+ 	}
+ 
+ 	auto sema = m_semaphores[id];
+@@ -2793,7 +2799,9 @@ void CPS2OS::sc_WaitSema()
+ 
+ 		UnlinkThread(m_currentThreadId);
+ 		SemaLinkThread(id, m_currentThreadId);
++		uint32 prevThread = m_currentThreadId;
+ 		ThreadShakeAndBake();
++		EvLog(3, m_ee.m_State.nGPR[CMIPS::SP].nV0, prevThread, (m_currentThreadId == prevThread ? 1 : 0) | (m_ee.m_State.nCOP0[CCOP_SCU::STATUS] << 4));
+ 
+ 		return;
+ 	}
+@@ -3184,6 +3192,16 @@ void CPS2OS::HandleSyscall()
  
  	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
  
@@ -105,7 +132,7 @@ index 857855c..969d544 100644
  	if(func == SYSCALL_CUSTOM_RESCHEDULE)
  	{
  		//Reschedule
-@@ -3191,6 +3204,12 @@ void CPS2OS::HandleSyscall()
+@@ -3191,6 +3209,12 @@ void CPS2OS::HandleSyscall()
  	}
  	else if(func == SYSCALL_CUSTOM_EXITINTERRUPT)
  	{
@@ -118,7 +145,7 @@ index 857855c..969d544 100644
  		//Execute ERET
  		m_ee.m_State.nCOP0[CCOP_SCU::STATUS] &= ~(CMIPS::STATUS_EXL);
  		m_ee.m_State.nPC = m_ee.m_State.nGPR[CMIPS::A0].nV0;
-@@ -3856,3 +3875,103 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
+@@ -3856,3 +3880,112 @@ BiosDebugObjectArray CPS2OS::GetBiosObjects(uint32 typeId) const
  }
  
  #endif
@@ -219,20 +246,32 @@ index 857855c..969d544 100644
 +		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
 +		r += buf;
 +	}
++	r += "],\"ev\":[";
++	uint32 en = std::min<uint32>(m_evRingPos, 48);
++	for(uint32 i = 0; i < en; i++)
++	{
++		auto& e = m_evRing[(m_evRingPos - en + i) % 48];
++		char buf[80];
++		snprintf(buf, sizeof(buf), "%s[%u,%u,%u,%u]", i ? "," : "", e[0], e[1], e[2], e[3]);
++		r += buf;
++	}
 +	r += "]}";
 +	return r;
 +}
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..6b7c85c 100644
+index 8dab342..d6da3ae 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -22,6 +22,12 @@ class CIopBios;
+@@ -22,6 +22,15 @@ class CIopBios;
  class CPS2OS : public CBiosDebugInfoProvider
  {
  public:
 +	std::string DumpStateJson() const;
 +	uint32 m_sysRing[64][4] = {};
 +	uint32 m_sysRingPos = 0;
++	uint32 m_evRing[48][4] = {};
++	uint32 m_evRingPos = 0;
++	void EvLog(uint32 kind, uint32 a, uint32 b, uint32 c) { auto& e = m_evRing[m_evRingPos++ % 48]; e[0] = kind; e[1] = a; e[2] = b; e[3] = c; }
 +	bool m_crashCaptured = false;
 +	std::string m_crashJson;
 +	std::string BuildCrashSnapshot(uint32 resumePc) const;

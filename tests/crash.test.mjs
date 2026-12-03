@@ -23,5 +23,5 @@ const r = await pg.evaluate(async (elf) => {
   await new Promise(r => setTimeout(r, 1500)); const h2 = JSON.parse(mod.getHangInfo()); return { h1: h1.ee.crash, h2: h2.ee.crash, dbg: [mod.getDebugInfo(), JSON.stringify(h2.ee).slice(0, 600)] }; }, [...b]);
 console.log(JSON.stringify(r.h1).slice(0, 400));
 assert(r.h1 && r.h1.pc < 0x30000, "Absturz erkannt, PC im Kernel-Bereich: " + JSON.stringify(r.h1));
-assert(r.h1.code.length === 8 && Array.isArray(r.h1.stack) && Array.isArray(r.h1.sys)); assert.deepEqual(r.h1, r.h2, "Momentaufnahme bleibt eingefroren (einmalig)"); assert.deepEqual(errs, []);
+assert(r.h1.code.length === 8 && Array.isArray(r.h1.stack) && Array.isArray(r.h1.sys) && Array.isArray(r.h1.ev)); assert.deepEqual(r.h1, r.h2, "Momentaufnahme bleibt eingefroren (einmalig)"); assert.deepEqual(errs, []);
 await br.close(); srv.close(); console.log("crash OK");
