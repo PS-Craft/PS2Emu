@@ -1,15 +1,17 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..be40d26 100644
+index 4c460e6..ad7cc31 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
-@@ -74,8 +74,29 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+@@ -74,8 +74,31 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
  
  #endif
  
 +#ifdef __EMSCRIPTEN__
 +#include <atomic>
++#include <mutex>
++#include <unordered_set>
 +#include <emscripten.h>
-+std::atomic<unsigned long long> g_perfCompileUs(0), g_perfCompileN(0);
++std::atomic<unsigned long long> g_perfCompileUs(0), g_perfCompileN(0), g_perfModUs(0), g_perfBytes(0), g_perfReN(0), g_perfVuN(0);
 +namespace
 +{
 +	struct CPerfCompileTimer
@@ -32,6 +34,28 @@ index 4c460e6..be40d26 100644
  #ifndef AOT_USE_CACHE
  
  	Framework::CMemStream stream;
+@@ -98,7 +121,21 @@ void CBasicBlock::Compile()
+ 		jitter->End();
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	double perfModT0 = emscripten_get_now();
++#endif
+ 	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
++#ifdef __EMSCRIPTEN__
++	g_perfModUs += static_cast<unsigned long long>((emscripten_get_now() - perfModT0) * 1000.0);
++	g_perfBytes += stream.GetSize();
++	{
++		static std::unordered_set<unsigned long long> s_seen;
++		static std::mutex s_seenMutex;
++		std::lock_guard<std::mutex> lock(s_seenMutex);
++		if(!s_seen.insert((static_cast<unsigned long long>(m_category) << 32) | m_begin).second) g_perfReN++;
++		if(m_category == BLOCK_CATEGORY_PS2_VU) g_perfVuN++;
++	}
++#endif
+ 
+ #ifdef VTUNE_ENABLED
+ 	if(iJIT_IsProfilingActive() == iJIT_SAMPLING_ON)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
 index 5c8ded9..8760960 100644
 --- a/Source/PS2VM.cpp
@@ -935,7 +959,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..3abfe3c 100644
+index 999e24c..a4ebfa9 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,18 +1,45 @@
@@ -1081,7 +1105,7 @@ index 999e24c..3abfe3c 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +122,196 @@ void clearStats()
+@@ -139,6 +122,197 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -1146,15 +1170,16 @@ index 999e24c..3abfe3c 100644
 +	return r;
 +}
 +
-+extern std::atomic<unsigned long long> g_perfCompileUs, g_perfCompileN, g_perfGsWaitUs, g_perfGsWaitN;
++extern std::atomic<unsigned long long> g_perfCompileUs, g_perfCompileN, g_perfGsWaitUs, g_perfGsWaitN, g_perfModUs, g_perfBytes, g_perfReN, g_perfVuN;
 +
 +//Zaehler seit dem letzten Aufruf: JIT-Kompilierung (ms, Anzahl) und EE-Wartezeit auf die GS (ms, Anzahl)
 +std::string getPerfStats()
 +{
-+	char buf[160];
-+	snprintf(buf, sizeof(buf), "{\"cms\":%llu,\"cn\":%llu,\"gms\":%llu,\"gn\":%llu}",
++	char buf[320];
++	snprintf(buf, sizeof(buf), "{\"cms\":%llu,\"cn\":%llu,\"gms\":%llu,\"gn\":%llu,\"mms\":%llu,\"kb\":%llu,\"re\":%llu,\"vu\":%llu}",
 +	         g_perfCompileUs.exchange(0) / 1000, g_perfCompileN.exchange(0),
-+	         g_perfGsWaitUs.exchange(0) / 1000, g_perfGsWaitN.exchange(0));
++	         g_perfGsWaitUs.exchange(0) / 1000, g_perfGsWaitN.exchange(0),
++	         g_perfModUs.exchange(0) / 1000, g_perfBytes.exchange(0) / 1024, g_perfReN.exchange(0), g_perfVuN.exchange(0));
 +	return buf;
 +}
 +
@@ -1278,7 +1303,7 @@ index 999e24c..3abfe3c 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +320,25 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +321,25 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
