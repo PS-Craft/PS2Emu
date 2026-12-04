@@ -1,3 +1,37 @@
+diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
+index 4c460e6..be40d26 100644
+--- a/Source/BasicBlock.cpp
++++ b/Source/BasicBlock.cpp
+@@ -74,8 +74,29 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+ 
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++#include <atomic>
++#include <emscripten.h>
++std::atomic<unsigned long long> g_perfCompileUs(0), g_perfCompileN(0);
++namespace
++{
++	struct CPerfCompileTimer
++	{
++		double m_t0 = emscripten_get_now();
++		~CPerfCompileTimer()
++		{
++			g_perfCompileUs += static_cast<unsigned long long>((emscripten_get_now() - m_t0) * 1000.0);
++			g_perfCompileN++;
++		}
++	};
++}
++#endif
++
+ void CBasicBlock::Compile()
+ {
++#ifdef __EMSCRIPTEN__
++	CPerfCompileTimer perfTimer;
++#endif
+ #ifndef AOT_USE_CACHE
+ 
+ 	Framework::CMemStream stream;
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
 index 5c8ded9..8760960 100644
 --- a/Source/PS2VM.cpp
@@ -611,7 +645,7 @@ index 01a1217..22181d0 100644
  
  	return 0;
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..2004d22 100644
+index 57e58ba..c761cee 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -240,6 +240,23 @@ CGSHandler::PRESENTATION_VIEWPORT CGSHandler::GetPresentationViewport() const
@@ -638,6 +672,41 @@ index 57e58ba..2004d22 100644
  	case PRESENTATION_MODE_ORIGINAL:
  	{
  		int offsetX = static_cast<int>(m_presentationParams.windowWidth - sourceSize.first) / 2;
+@@ -547,18 +564,34 @@ void CGSHandler::Release()
+ 	SendGSCall(std::bind(&CGSHandler::ReleaseImpl, this), true);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include <atomic>
++#include <emscripten.h>
++std::atomic<unsigned long long> g_perfGsWaitUs(0), g_perfGsWaitN(0);
++#endif
++
+ void CGSHandler::Finish(bool forceWait)
+ {
+ 	FlushWriteBuffer();
+ 	SendGSCall(std::bind(&CGSHandler::MarkNewFrame, this));
+ 	bool wait = (++m_framesInFlight == MAX_INFLIGHT_FRAMES);
+ 	wait |= forceWait;
++#ifdef __EMSCRIPTEN__
++	double perfT0 = wait ? emscripten_get_now() : 0;
++#endif
+ 	SendGSCall(
+ 	    [this]() {
+ 		    assert(m_framesInFlight != 0);
+ 		    m_framesInFlight--;
+ 	    },
+ 	    wait, wait);
++#ifdef __EMSCRIPTEN__
++	if(wait)
++	{
++		g_perfGsWaitUs += static_cast<unsigned long long>((emscripten_get_now() - perfT0) * 1000.0);
++		g_perfGsWaitN++;
++	}
++#endif
+ }
+ 
+ void CGSHandler::Flip(uint32 flags)
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
 index 66bfe59..8fd09cc 100644
 --- a/Source/gs/GSHandler.h
@@ -866,7 +935,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..d5f14a3 100644
+index 999e24c..3abfe3c 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,18 +1,45 @@
@@ -1012,7 +1081,7 @@ index 999e24c..d5f14a3 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +122,184 @@ void clearStats()
+@@ -139,6 +122,196 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -1075,6 +1144,18 @@ index 999e24c..d5f14a3 100644
 +	auto iopBios = dynamic_cast<CIopBios*>(g_virtualMachine->m_iop->m_bios.get());
 +	std::string r = "{\"ee\":" + g_virtualMachine->m_ee->m_os->DumpStateJson() + ",\"iop\":" + (iopBios ? iopBios->DumpStateJson() : std::string("null")) + "}";
 +	return r;
++}
++
++extern std::atomic<unsigned long long> g_perfCompileUs, g_perfCompileN, g_perfGsWaitUs, g_perfGsWaitN;
++
++//Zaehler seit dem letzten Aufruf: JIT-Kompilierung (ms, Anzahl) und EE-Wartezeit auf die GS (ms, Anzahl)
++std::string getPerfStats()
++{
++	char buf[160];
++	snprintf(buf, sizeof(buf), "{\"cms\":%llu,\"cn\":%llu,\"gms\":%llu,\"gn\":%llu}",
++	         g_perfCompileUs.exchange(0) / 1000, g_perfCompileN.exchange(0),
++	         g_perfGsWaitUs.exchange(0) / 1000, g_perfGsWaitN.exchange(0));
++	return buf;
 +}
 +
 +void setWatch(uint32_t addr, uint32_t len)
@@ -1197,7 +1278,7 @@ index 999e24c..d5f14a3 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +308,24 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +320,25 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
@@ -1220,6 +1301,7 @@ index 999e24c..d5f14a3 100644
 +	function("getDebugInfo", &getDebugInfo);
 +	function("getHangInfo", &getHangInfo);
 +	function("setWatch", &setWatch);
++	function("getPerfStats", &getPerfStats);
 +	function("getPadValue", &getPadValue);
  }
 diff --git a/Source/ui_js/Ps2VmJs.cpp b/Source/ui_js/Ps2VmJs.cpp
