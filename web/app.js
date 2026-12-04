@@ -572,7 +572,7 @@ const clock = {
   stop(){ clearInterval(this.tick); this.tick = null; this.flush(); },
   flush(){ const d = this.ms - this.sent; if(d > 0 && current){ this.sent = this.ms; lib.addPlayTime(current.id, d).catch(() => {}); } },
 };
-let perfAcc = { cms: 0, cn: 0, gms: 0, gn: 0, max: 0, s: 0 };
+let perfAcc = {};
 setInterval(() => {
   if(!mod || !playing) return;
   const paused = mod.isPaused(); const f = mod.getFrames(); mod.clearStats();
@@ -582,10 +582,12 @@ setInterval(() => {
   try {
     if(mod.getPerfStats){
       const s = JSON.parse(mod.getPerfStats());
-      perfAcc.cms += s.cms; perfAcc.cn += s.cn; perfAcc.gms += s.gms; perfAcc.gn += s.gn; perfAcc.max = Math.max(perfAcc.max, s.cms); perfAcc.s++; for(const k of ["mms","kb","re","vu"]) perfAcc[k] = (perfAcc[k] || 0) + (s[k] || 0);
+      for(const k in s) perfAcc[k] = (perfAcc[k] || 0) + s[k];
+      perfAcc.max = Math.max(perfAcc.max || 0, s.cms); perfAcc.s = (perfAcc.s || 0) + 1;
       if(perfAcc.s >= 10){
-        diag.log("perf", `10s: JIT ${perfAcc.cms}ms/${perfAcc.cn} Bloecke (max ${perfAcc.max}ms/s), EE wartet auf GS ${perfAcc.gms}ms/${perfAcc.gn}x, davon Modul-Erzeugung ${perfAcc.mms}ms, ${perfAcc.kb}KB Wasm, ${perfAcc.re} Neu-Kompilierungen gleicher Adresse, ${perfAcc.vu} VU-Bloecke, fps ${f}`);
-        perfAcc = { cms: 0, cn: 0, gms: 0, gn: 0, max: 0, s: 0, mms: 0, kb: 0, re: 0, vu: 0 };
+        const a = perfAcc;
+        diag.log("perf", `10s: Zeit ms EE ${a.tee} VU ${a.tvu} IOP ${a.tiop} SPU ${a.tspu} Vblank ${a.tvbl} | davon JIT ${a.cms}/${a.cn} Bl (max ${a.max}/s, Modul ${a.mms}ms, ${a.kb}KB, ${a.re} neu, ${a.vu} VU) | GS-Warten Frame ${a.gms}ms/${a.gn}x, alle ${a.gall}ms/${a.galln}x | fps ${f}`);
+        perfAcc = {};
       }
     }
   } catch {}
