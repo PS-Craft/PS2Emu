@@ -572,12 +572,23 @@ const clock = {
   stop(){ clearInterval(this.tick); this.tick = null; this.flush(); },
   flush(){ const d = this.ms - this.sent; if(d > 0 && current){ this.sent = this.ms; lib.addPlayTime(current.id, d).catch(() => {}); } },
 };
+let perfAcc = { cms: 0, cn: 0, gms: 0, gn: 0, max: 0, s: 0 };
 setInterval(() => {
   if(!mod || !playing) return;
   const paused = mod.isPaused(); const f = mod.getFrames(); mod.clearStats();
   if(paused){ diag.zeroSince = 0; return; }
   $("fps").textContent = t("app.fps", { n: f }); fpsHist.push(f); if(fpsHist.length > 120) fpsHist.shift();
   diag.tick(f, mod.discImageDevice && mod.discImageDevice.stats);
+  try {
+    if(mod.getPerfStats){
+      const s = JSON.parse(mod.getPerfStats());
+      perfAcc.cms += s.cms; perfAcc.cn += s.cn; perfAcc.gms += s.gms; perfAcc.gn += s.gn; perfAcc.max = Math.max(perfAcc.max, s.cms); perfAcc.s++;
+      if(perfAcc.s >= 10){
+        diag.log("perf", `10s: JIT ${perfAcc.cms}ms/${perfAcc.cn} Bloecke (max ${perfAcc.max}ms/s), EE wartet auf GS ${perfAcc.gms}ms/${perfAcc.gn}x, fps ${f}`);
+        perfAcc = { cms: 0, cn: 0, gms: 0, gn: 0, max: 0, s: 0 };
+      }
+    }
+  } catch {}
   try {
     const cur = menu && menu.cur ? menu.cur.resolution || 1 : 1, nr = autoRes.tick(f, cur);
     if(nr && menu){ autoStep = true; try { menu._set("resolution", nr); } finally { autoStep = false; } diag.log("app", `auto-res ${cur}→${nr} (fps ${f})`); toast(t("app.autoRes", { n: nr })); }
