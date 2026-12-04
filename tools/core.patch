@@ -57,7 +57,7 @@ index 4c460e6..ad7cc31 100644
  #ifdef VTUNE_ENABLED
  	if(iJIT_IsProfilingActive() == iJIT_SAMPLING_ON)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..8760960 100644
+index 5c8ded9..7a2ae39 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -95,7 +95,37 @@ index 5c8ded9..8760960 100644
  CVirtualMachine::STATUS CPS2VM::GetStatus() const
  {
  	return m_nStatus;
-@@ -721,7 +733,16 @@ void CPS2VM::UpdateEe()
+@@ -713,6 +725,29 @@ void CPS2VM::DestroySoundHandlerImpl()
+ 	m_soundHandler = nullptr;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include <atomic>
++#include <emscripten.h>
++//Zeit pro Abschnitt der VM-Schleife (us), Diagnose
++std::atomic<unsigned long long> g_perfTEe(0), g_perfTVu(0), g_perfTIop(0), g_perfTSpu(0), g_perfTVbl(0);
++//Gemessen wird nur jedes 8. Frame (Zeitabfragen sind teuer); getPerfStats rechnet hoch
++bool g_perfSampling = false;
++namespace
++{
++	struct CPerfScope
++	{
++		explicit CPerfScope(std::atomic<unsigned long long>& acc) : m_acc(acc), m_on(g_perfSampling), m_t0(m_on ? emscripten_get_now() : 0) {}
++		~CPerfScope() { if(m_on) m_acc += static_cast<unsigned long long>((emscripten_get_now() - m_t0) * 1000.0); }
++		bool m_on;
++		std::atomic<unsigned long long>& m_acc;
++		double m_t0;
++	};
++}
++#define PERF_SCOPE(acc) CPerfScope perfScope_##acc(acc)
++#else
++#define PERF_SCOPE(acc)
++#endif
++
+ void CPS2VM::UpdateEe()
+ {
+ #ifdef PROFILE
+@@ -721,7 +756,20 @@ void CPS2VM::UpdateEe()
  
  	while(m_eeExecutionTicks > 0)
  	{
@@ -108,11 +138,85 @@ index 5c8ded9..8760960 100644
 +			quota = std::min(quota, 4);
 +			pc0 = m_ee->m_EE.m_State.nPC;
 +		}
-+		int executed = m_ee->ExecuteCpu(quota);
++		int executed;
++		{
++			PERF_SCOPE(g_perfTEe);
++			executed = m_ee->ExecuteCpu(quota);
++		}
 +		if(watching) m_ee->m_os->WatchTick(pc0);
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
+@@ -729,8 +777,11 @@ void CPS2VM::UpdateEe()
+ 		}
+ 		m_cpuUtilisation.eeTotalTicks += executed;
+ 
+-		m_ee->m_vpu0->Execute(m_singleStepVu0 ? 1 : executed);
+-		m_ee->m_vpu1->Execute(m_singleStepVu1 ? 1 : executed);
++		{
++			PERF_SCOPE(g_perfTVu);
++			m_ee->m_vpu0->Execute(m_singleStepVu0 ? 1 : executed);
++			m_ee->m_vpu1->Execute(m_singleStepVu1 ? 1 : executed);
++		}
+ 
+ 		m_eeExecutionTicks -= executed;
+ 		m_spuUpdateTicks -= (static_cast<int64>(executed) << SPU_UPDATE_TICKS_PRECISION);
+@@ -753,7 +804,11 @@ void CPS2VM::UpdateIop()
+ 
+ 	while(m_iopExecutionTicks > 0)
+ 	{
+-		int executed = m_iop->ExecuteCpu(m_singleStepIop ? 1 : m_iopExecutionTicks);
++		int executed;
++		{
++			PERF_SCOPE(g_perfTIop);
++			executed = m_iop->ExecuteCpu(m_singleStepIop ? 1 : m_iopExecutionTicks);
++		}
+ 		if(m_iop->IsCpuIdle())
+ 		{
+ 			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
+@@ -924,7 +979,10 @@ void CPS2VM::EmuThread()
+ 		{
+ 			if(m_spuUpdateTicks <= 0)
+ 			{
+-				UpdateSpu();
++				{
++					PERF_SCOPE(g_perfTSpu);
++					UpdateSpu();
++				}
+ 				m_spuUpdateTicks += m_spuUpdateTicksTotal;
+ 			}
+ 
+@@ -944,6 +1002,10 @@ void CPS2VM::EmuThread()
+ 					m_inVblank = !m_inVblank;
+ 					if(m_inVblank)
+ 					{
++#ifdef __EMSCRIPTEN__
++						static unsigned int s_perfFrame = 0;
++						g_perfSampling = ((s_perfFrame++ & 7) == 0);
++#endif
+ 						m_vblankTicks += m_vblankTicksTotal;
+ 						m_ee->NotifyVBlankStart();
+ 						m_iop->NotifyVBlankStart();
+@@ -953,6 +1015,7 @@ void CPS2VM::EmuThread()
+ #ifdef PROFILE
+ 							CProfilerZone profilerZone(m_gsSyncProfilerZone);
+ #endif
++							PERF_SCOPE(g_perfTVbl);
+ 							m_ee->m_gs->SetVBlank();
+ 						}
+ 
+@@ -964,7 +1027,10 @@ void CPS2VM::EmuThread()
+ 						//Finish up profile
+ 						CProfiler::GetInstance().CountCurrentZone();
+ #endif
+-						OnNewFrame();
++						{
++							PERF_SCOPE(g_perfTVbl);
++							OnNewFrame();
++						}
+ #ifdef PROFILE
+ 						CProfiler::GetInstance().Reset();
+ #endif
 diff --git a/Source/PS2VM.h b/Source/PS2VM.h
 index c4f8be0..4a97856 100644
 --- a/Source/PS2VM.h
@@ -669,7 +773,7 @@ index 01a1217..22181d0 100644
  
  	return 0;
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..c761cee 100644
+index 57e58ba..44ab08b 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -240,6 +240,23 @@ CGSHandler::PRESENTATION_VIEWPORT CGSHandler::GetPresentationViewport() const
@@ -703,7 +807,7 @@ index 57e58ba..c761cee 100644
 +#ifdef __EMSCRIPTEN__
 +#include <atomic>
 +#include <emscripten.h>
-+std::atomic<unsigned long long> g_perfGsWaitUs(0), g_perfGsWaitN(0);
++std::atomic<unsigned long long> g_perfGsWaitUs(0), g_perfGsWaitN(0), g_perfGsAllUs(0), g_perfGsAllN(0);
 +#endif
 +
  void CGSHandler::Finish(bool forceWait)
@@ -731,6 +835,23 @@ index 57e58ba..c761cee 100644
  }
  
  void CGSHandler::Flip(uint32 flags)
+@@ -2190,6 +2223,16 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+ 		waitForCompletion = false;
+ 	}
+ 	waitForCompletion |= forceWaitForCompletion;
++#ifdef __EMSCRIPTEN__
++	if(waitForCompletion)
++	{
++		double perfT0 = emscripten_get_now();
++		m_mailBox.SendCall(function, waitForCompletion);
++		g_perfGsAllUs += static_cast<unsigned long long>((emscripten_get_now() - perfT0) * 1000.0);
++		g_perfGsAllN++;
++		return;
++	}
++#endif
+ 	m_mailBox.SendCall(function, waitForCompletion);
+ }
+ 
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
 index 66bfe59..8fd09cc 100644
 --- a/Source/gs/GSHandler.h
@@ -959,7 +1080,7 @@ index dbd0592..a7ed4c2 100644
  	void OnKeyUp(const EM_UTF8*);
  };
 diff --git a/Source/ui_js/Main.cpp b/Source/ui_js/Main.cpp
-index 999e24c..a4ebfa9 100644
+index 999e24c..3c7529e 100644
 --- a/Source/ui_js/Main.cpp
 +++ b/Source/ui_js/Main.cpp
 @@ -1,18 +1,45 @@
@@ -1105,7 +1226,7 @@ index 999e24c..a4ebfa9 100644
  }
  
  void bootElf(std::string path)
-@@ -139,6 +122,197 @@ void clearStats()
+@@ -139,6 +122,199 @@ void clearStats()
  	CStatsManager::GetInstance().ClearStats();
  }
  
@@ -1170,16 +1291,18 @@ index 999e24c..a4ebfa9 100644
 +	return r;
 +}
 +
-+extern std::atomic<unsigned long long> g_perfCompileUs, g_perfCompileN, g_perfGsWaitUs, g_perfGsWaitN, g_perfModUs, g_perfBytes, g_perfReN, g_perfVuN;
++extern std::atomic<unsigned long long> g_perfCompileUs, g_perfCompileN, g_perfGsWaitUs, g_perfGsWaitN, g_perfModUs, g_perfBytes, g_perfReN, g_perfVuN, g_perfTEe, g_perfTVu, g_perfTIop, g_perfTSpu, g_perfTVbl, g_perfGsAllUs, g_perfGsAllN;
 +
 +//Zaehler seit dem letzten Aufruf: JIT-Kompilierung (ms, Anzahl) und EE-Wartezeit auf die GS (ms, Anzahl)
 +std::string getPerfStats()
 +{
-+	char buf[320];
-+	snprintf(buf, sizeof(buf), "{\"cms\":%llu,\"cn\":%llu,\"gms\":%llu,\"gn\":%llu,\"mms\":%llu,\"kb\":%llu,\"re\":%llu,\"vu\":%llu}",
++	char buf[480];
++	snprintf(buf, sizeof(buf), "{\"cms\":%llu,\"cn\":%llu,\"gms\":%llu,\"gn\":%llu,\"mms\":%llu,\"kb\":%llu,\"re\":%llu,\"vu\":%llu,\"tee\":%llu,\"tvu\":%llu,\"tiop\":%llu,\"tspu\":%llu,\"tvbl\":%llu,\"gall\":%llu,\"galln\":%llu}",
 +	         g_perfCompileUs.exchange(0) / 1000, g_perfCompileN.exchange(0),
 +	         g_perfGsWaitUs.exchange(0) / 1000, g_perfGsWaitN.exchange(0),
-+	         g_perfModUs.exchange(0) / 1000, g_perfBytes.exchange(0) / 1024, g_perfReN.exchange(0), g_perfVuN.exchange(0));
++	         g_perfModUs.exchange(0) / 1000, g_perfBytes.exchange(0) / 1024, g_perfReN.exchange(0), g_perfVuN.exchange(0),
++	         g_perfTEe.exchange(0) * 8 / 1000, g_perfTVu.exchange(0) * 8 / 1000, g_perfTIop.exchange(0) * 8 / 1000, g_perfTSpu.exchange(0) * 8 / 1000, g_perfTVbl.exchange(0) * 8 / 1000,
++	         g_perfGsAllUs.exchange(0) / 1000, g_perfGsAllN.exchange(0));
 +	return buf;
 +}
 +
@@ -1303,7 +1426,7 @@ index 999e24c..a4ebfa9 100644
  EMSCRIPTEN_BINDINGS(Play)
  {
  	using namespace emscripten;
-@@ -147,4 +321,25 @@ EMSCRIPTEN_BINDINGS(Play)
+@@ -147,4 +323,25 @@ EMSCRIPTEN_BINDINGS(Play)
  	function("bootDiscImage", &bootDiscImage);
  	function("getFrames", &getFrames);
  	function("clearStats", &clearStats);
